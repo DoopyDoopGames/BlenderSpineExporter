@@ -1,0 +1,10 @@
+{
+"skeleton": { "spine": "4.2" },
+"bones": [
+	{ "name": "root" },
+	{ "name": "testBone", "parent": "root", "x": 50, "y": 50 }
+],
+"animations": {
+	"animation": {}
+}
+}
