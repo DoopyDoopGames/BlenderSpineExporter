@@ -1,0 +1,44 @@
+{
+"skeleton": { "hash": "woe+0vkfZJ4", "spine": "4.2.36", "x": -50, "y": -50, "width": 100, "height": 100 },
+"bones": [
+	{ "name": "root" }
+],
+"slots": [
+	{ "name": "plane", "bone": "root", "attachment": "plane" }
+],
+"skins": [
+	{
+		"name": "default",
+		"attachments": {
+			"plane": {
+				"plane": {
+					"type": "mesh",
+					"uvs": [ 1, 1, 0, 1, 0, 0, 1, 0 ],
+					"triangles": [ 1, 2, 3, 1, 3, 0 ],
+					"vertices": [ 50, -50, -50, -50, -50, 50, 50, 50 ],
+					"hull": 4
+				}
+			}
+		}
+	}
+],
+"animations": {
+	"animation": {
+		"attachments": {
+			"default": {
+				"plane": {
+					"plane": {
+						"deform": [
+							{},
+							{
+								"time": 0.6667,
+								"vertices": [ 98.99997, -99.00003, 0, 0, 0, 51.00002 ]
+							}
+						]
+					}
+				}
+			}
+		}
+	}
+}
+}
