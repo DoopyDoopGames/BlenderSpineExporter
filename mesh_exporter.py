@@ -1,6 +1,5 @@
 import bpy
 import json
-
 from .utilities import *
 
 def export_mesh_uvs(obj):
@@ -58,7 +57,7 @@ def export_attachments(obj):
     return attachments
 
 class BlenderMeshExporter(bpy.types.Operator):
-    bl_idname = "object.blender_spine_mesh_exporter"
+    bl_idname = "object.blender_mesh_exporter"
     bl_label = "Blender to Spine Mesh Exporter"
     
     def execute(self, context):
