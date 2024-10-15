@@ -5,10 +5,13 @@ bl_info = {
 }
 
 import bpy
+import bpy_extras
 import json
 import math
-import mathutils
+from mathutils import Vector
 from .mesh_exporter import *
+
+#region Utilities
 
 def normalize_vertex_from_center(vertex_2d, aspect_ratio):
     x = ((vertex_2d.x - 0.5) * aspect_ratio) * 2
@@ -54,17 +57,33 @@ def project_vertices_to_camera(object):
 
     return vertices_2d
 
+#endregion
+
+#region Skeleton
+
 def export_skeleton():
     return {
         "spine": "4.2"
     }
 
+#endregion
+
+#region Bones
+
+def create_bones():
+    bones = []
+    bones.append({
+        "name": "root",
+        "x": 0,
+        "y": 0
+    })
+    return bones
+
 def export_bones(rig, objects):
     if rig.animation_data is not None:
         rig.animation_data_clear()
 
-    bones = []
-    bones.append({"name": "root", "x": 0, "y": 0})
+    bones = create_bones()
     
     for object in objects:
 
@@ -193,8 +212,6 @@ class BlenderSpineExporter(bpy.types.Operator):
         spine = export_spine(rig, objects)
         output_filepath = bpy.path.abspath("//spine_export.json")
 
-        bpy.context.window_manager.clipboard = json.dumps(spine, indent=2)
-
         with open(output_filepath, 'w') as f:
             json.dump(spine, f, indent=2)
 
@@ -202,104 +219,147 @@ class BlenderSpineExporter(bpy.types.Operator):
 
         return {'FINISHED'}
 
-def export_mesh_uvs(obj):
-    if obj.data.uv_layers:
-        uv_layer = obj.data.uv_layers.active.data
-        uv_data = []
-        
-        for _, uv in enumerate(uv_layer):
-            uv_data.append(uv.uv.x)
-            uv_data.append(uv.uv.y)
+#endregion
 
-        return uv_data
+def project_mesh_vertices_to_camera(object, polygon):
+    scene = bpy.context.scene
+    camera = scene.camera
 
-def export_mesh_vertices(obj):
-    vertices_2d = project_vertices_to_camera(obj)
+    if not camera:
+        raise RuntimeError("No active camera in the scene")
+
+    render = scene.render
+    aspect_ratio = render.resolution_x / render.resolution_y
+
+    vertices_2d = []
+    for vertex_index in polygon.vertices:
+        vertex = object.data.vertices[vertex_index]
+        vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
+        vertices_2d.append(vertex_2d)
+
+    return vertices_2d
+
+def find_bone_index(bones, x, y):
+    for bone in bones:
+        if bone["x"] == x and bone["y"] == y:
+            return bones.index(bone)
+    return -1
+
+def export_mesh_vertices(object, polygon, bones):
+    vertices_2d = project_mesh_vertices_to_camera(object, polygon)
     vertices = []
-    for i, (x, y) in enumerate(vertices_2d):
-        vertices.append(x * 100)
-        vertices.append(y * 100)
+    for index, (x, y) in enumerate(vertices_2d):
+        bone_x = round(x * 100, 3)
+        bone_y = round(y * 100, 3)
+        bone_index = find_bone_index(bones, bone_x, bone_y)
+        vertices.append(1)
+        vertices.append(bone_index)
+        vertices.append(0)
+        vertices.append(0)
+        vertices.append(1)
     
     return vertices
 
-def export_mesh_triangles(obj):
-    obj.data.calc_loop_triangles()
-    triangle_data = []
-    for tri in obj.data.loop_triangles:
-        vertices = tri.vertices
-        triangle_data.append(vertices[0])
-        triangle_data.append(vertices[1])
-        triangle_data.append(vertices[2])
+def export_mesh_uvs():
+    return [ 1, 1, 0, 1, 0, 0, 1, 0 ]
 
-    return triangle_data
+def export_mesh_triangles():
+    return [ 1, 2, 3, 1, 3, 0 ]
 
-def export_mesh_hull(obj):
+def export_mesh_hull():
     return 4
 
-def export_attachments(obj):
-    name = obj.name
-    uvs = export_mesh_uvs(obj)
-    vertices = export_mesh_vertices(obj)
-    triangles = export_mesh_triangles(obj)
-    hull = export_mesh_hull(obj)
-    attachment ={
-        "type": "mesh",
-        "uvs": uvs,
-        "vertices": vertices,
-        "triangles": triangles,
-        "hull": hull
-    }
+def resolve_mesh_name(object, polygon_index):
+    mesh_name_suffix = "mesh" if polygon_index == 0 else f"mesh{polygon_index + 1}"
+    return f"{object.name}_{mesh_name_suffix}"
 
+def export_attachments(objects, bones):
     attachments = {}
-    attachments[name] = {}
-    attachments[name][name] = attachment
+
+    for object in objects:
+
+        for polygon in object.data.polygons:
+            name = resolve_mesh_name(object, polygon.index)
+            vertices = export_mesh_vertices(object, polygon, bones)
+            uvs = export_mesh_uvs()
+            triangles = export_mesh_triangles()
+            hull = export_mesh_hull()
+            attachment ={
+                "type": "mesh",
+                "uvs": uvs,
+                "vertices": vertices,
+                "triangles": triangles,
+                "hull": hull
+            }
+            attachments[name] = {}
+            attachments[name]["plane"] = attachment
 
     return attachments
+
+def export_skin(objects, bones, skin):
+    attachments = export_attachments(objects, bones)
+
+    return {
+        "name": skin,
+        "attachments": attachments
+    }
+
+def export_skins(objects, bones):
+    skins = []
+    skin = export_skin(objects, bones, "default")
+    skins.append(skin)
+    
+    return skins
+
+def export_slot(mesh_name):
+    return {
+        "name": mesh_name,
+        "bone": "root",
+        "attachment": "plane"
+    }
+
+def export_slots(skins):
+    slots = []
+    meshes = skins[0]["attachments"]
+
+    for mesh_name in meshes.keys():
+        slot = export_slot(mesh_name)
+        slots.append(slot)
+
+    return slots
+
+def export_meshes(rig, objects):
+    skeleton = export_skeleton()
+    bones = export_bones(rig, objects)
+    skins = export_skins(objects, bones)
+    slots = export_slots(skins)
+    animations = export_animations(rig, objects, bones)
+
+    return {
+        "skeleton": skeleton,
+        "bones": bones,
+        "slots": slots,
+        "skins": skins,
+        "animations": animations
+    }
 
 class BlenderMeshExporter(bpy.types.Operator):
     bl_idname = "object.blender_mesh_exporter"
     bl_label = "Blender to Spine Mesh Exporter"
     
     def execute(self, context):
-        obj = bpy.context.object
+        rig = bpy.context.object
+        objects = find_objects_for_export()
 
-        if obj and obj.type == 'MESH':
-            skeleton = {
-                "spine": "4.2"
-            }
-            bones = [
-                {"name": "root", "x": 0, "y": 0}
-            ]
-            slots = [
-                { "name": "plane", "bone": "root", "attachment": "plane" }
-            ]
-            skins = [
-                {
-                    "name": "default",
-                    "attachments": export_attachments(obj),
-                }
-            ]
-            data = {
-                "skeleton": skeleton,
-                "bones": bones,
-                "slots": slots,
-                "skins": skins,
-            }
+        meshes = export_meshes(rig, objects)
+        output_filepath = bpy.path.abspath("//meshes_export.json")
 
-            output_filepath = bpy.path.abspath("//mesh_export.json")
+        with open(output_filepath, 'w') as f:
+            json.dump(meshes, f, indent=2)
 
-            bpy.context.window_manager.clipboard = json.dumps(data, indent=2)
+        print(f"Meshes exported to: {output_filepath}")
 
-            with open(output_filepath, 'w') as f:
-                json.dump(data, f, indent=2)
-
-            print(f"Mesh data exported to: {output_filepath}")
-
-            return {'FINISHED'}
-
-        print("Selected object is not a mesh!")
-
-        return {'CANCELLED'}
+        return {'FINISHED'}
 
 class BlenderSpineExporterPanel(bpy.types.Panel):
     bl_label = "Blender to Spine Exporter"
