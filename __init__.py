@@ -26,8 +26,8 @@ def resolve_bone_data(name, vertex_2d):
     return {
         "name": name,
         "parent": "root",
-        "x": round(vertex_2d.x * 100, 3),
-        "y": round(vertex_2d.y * 100, 3)
+        "x": round(vertex_2d.x * 250, 3),
+        "y": round(vertex_2d.y * 250, 3)
     }
 
 def project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio):
@@ -79,10 +79,7 @@ def create_bones():
     })
     return bones
 
-def export_bones(rig, objects):
-    if rig.animation_data is not None:
-        rig.animation_data_clear()
-
+def export_bones(objects):
     bones = create_bones()
     
     for object in objects:
@@ -99,8 +96,8 @@ def export_bones(rig, objects):
 def resolve_keyframe_data(frame, translate):
     return {
         "time": round(frame / bpy.context.scene.render.fps, 3),
-        "x": round(translate.x * 100, 3),
-        "y": round(translate.y * 100, 3)
+        "x": round(translate.x * 250, 3),
+        "y": round(translate.y * 250, 3)
     }
 
 def export_bone_translate_keyframes(object, bone, bone_index, start_frame, end_frame):
@@ -113,7 +110,7 @@ def export_bone_translate_keyframes(object, bone, bone_index, start_frame, end_f
     render = scene.render
     aspect_ratio = render.resolution_x / render.resolution_y
 
-    bone_position = Vector((bone["x"] / 100, bone["y"] / 100))
+    bone_position = Vector((bone["x"] / 250, bone["y"] / 250))
     keyframes = [{}]
     
     for frame in range(start_frame, end_frame + 1):
@@ -169,7 +166,7 @@ def export_animations(rig, objects, bones):
                         bone = next((b for b in bones if b["name"] == bone_name), None)
 
                         if bone:
-                            bone_position = Vector((bone["x"] / 100, bone["y"] / 100))
+                            bone_position = Vector((bone["x"] / 250, bone["y"] / 250))
                             if bone_name not in animations[animation_name]["bones"]:
                                 animations[animation_name]["bones"][bone_name] = {
                                     "translate": []
@@ -184,7 +181,7 @@ def export_animations(rig, objects, bones):
 
 def export_spine(rig, objects):
     skeleton = export_skeleton()
-    bones = export_bones(rig, objects)
+    bones = export_bones(objects)
     animations = export_animations(rig, objects, bones)
 
     return {
@@ -249,8 +246,8 @@ def export_mesh_vertices(object, polygon, bones):
     vertices_2d = project_mesh_vertices_to_camera(object, polygon)
     vertices = []
     for index, (x, y) in enumerate(vertices_2d):
-        bone_x = round(x * 100, 3)
-        bone_y = round(y * 100, 3)
+        bone_x = round(x * 250, 3)
+        bone_y = round(y * 250, 3)
         bone_index = find_bone_index(bones, bone_x, bone_y)
         vertices.append(1)
         vertices.append(bone_index)
@@ -329,8 +326,11 @@ def export_slots(skins):
     return slots
 
 def export_meshes(rig, objects):
+    if rig.animation_data is not None:
+        rig.animation_data_clear()
+
     skeleton = export_skeleton()
-    bones = export_bones(rig, objects)
+    bones = export_bones(objects)
     skins = export_skins(objects, bones)
     slots = export_slots(skins)
     animations = export_animations(rig, objects, bones)
