@@ -4,10 +4,15 @@ bl_info = {
     "category": "Tool",
 }
 
+#region Imports
+
+import os
 import bpy
 import bpy_extras
 import json
 from mathutils import Vector
+
+#endregion
 
 #region Export Utilities
 
@@ -15,23 +20,50 @@ def reset_animation(rig):
     if rig.animation_data is not None:
         rig.animation_data_clear()
 
-def find_objects_for_export():
+def find_rig():
+    selected_object = bpy.context.object
+
+    if selected_object.type == 'ARMATURE':
+        return selected_object
+
+    for object in bpy.context.scene.objects:
+        if object.type == 'ARMATURE' and object.name.startswith("rig_"):
+            return object
+
+    return None
+
+def find_objects_for_export(rig):
     objects = []
 
-    for obj in bpy.context.scene.objects:
-        if obj.type == 'MESH' and obj.name.startswith("bones_"):
-            objects.append(obj)
+    for object in rig.children:
+        if object.type == 'MESH' and object.name.startswith("bones_"):
+            objects.append(object)
 
     return objects
 
-def scale_value(value):
-    return round_value(value * 250)
+def export_spine(spine, exporter, message):
+    rig = find_rig()
 
-def normalize_value(value):
-    return round_value(value / 250)
+    if rig is not None:
+        spine = exporter(rig)
+        save_file(spine)
+        notify_user(message)
 
-def round_value(value):
-    return round(value, 3)
+    return {'FINISHED'}
+
+def save_file(spine):
+    output_filepath = resolve_output_filepath()
+
+    with open(output_filepath, 'w') as f:
+        json.dump(spine, f, indent=2)
+
+
+def notify_user(message):
+    output_filepath = resolve_output_filepath()
+    print(f"{message} to: {output_filepath}")
+
+def resolve_output_filepath():
+    return os.path.join(bpy.path.abspath("//"), bpy.context.scene.skeleton_name + ".json") if bpy.context.scene.skeleton_name else "skeleton.json"
 
 #endregion
 
@@ -80,6 +112,20 @@ def normalize_vertex_from_center(vertex_2d, aspect_ratio):
     x = round_value(((vertex_2d.x - 0.5) * aspect_ratio) * 2)
     y = round_value((vertex_2d.y - 0.5) * 2)
     return Vector((x, y))
+
+def resolve_scale_factor():
+    return bpy.context.scene.scaling_factor if bpy.context.scene.scaling_factor > 0 else 1
+
+def scale_value(value):
+    scaling_factor = resolve_scale_factor()
+    return round_value(value * scaling_factor)
+
+def normalize_value(value):
+    scaling_factor = resolve_scale_factor()
+    return round_value(value / scaling_factor)
+
+def round_value(value):
+    return round(value, 3)
 
 #endregion
 
@@ -134,7 +180,7 @@ def export_spine_skeleton():
 
 #endregion
 
-#region Bones
+#region Spine Bone
 
 def export_spine_bones(objects):
     bones = create_spine_bone_array()
@@ -294,11 +340,25 @@ def export_spine_slot(mesh_name):
 
 #endregion
 
-#region Spine Exporters
+#region Exporters
 
-def export_bones_and_animations(rig, objects):
+def export_animations(rig):
     reset_animation(rig)
     
+    objects = find_objects_for_export(rig)
+    skeleton = export_spine_skeleton()
+    bones = export_spine_bones(objects)
+    animations = export_spine_animations(rig, objects, bones)
+
+    return {
+        "skeleton": skeleton,
+        "animations": animations
+    }
+
+def export_bones_and_animations(rig):
+    reset_animation(rig)
+    
+    objects = find_objects_for_export(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
     animations = export_spine_animations(rig, objects, bones)
@@ -309,9 +369,10 @@ def export_bones_and_animations(rig, objects):
         "animations": animations
     }
 
-def export_everything(rig, objects):
+def export_everything(rig):
     reset_animation(rig)
 
+    objects = find_objects_for_export(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
     skins = export_spine_skins(objects, bones)
@@ -330,41 +391,26 @@ def export_everything(rig, objects):
 
 #region Operators
 
-class BlenderToSpineBonesAndAnimationsExporter(bpy.types.Operator):
-    bl_idname = "object.blender_to_spine_bones_and_animations_exporter"
-    bl_label = "Export Bones and Animations"
-    
-    def execute(self, context):
-        rig = bpy.context.object
-        objects = find_objects_for_export()
-        output_filepath = bpy.path.abspath("//export_bones_animations.json")
-
-        spine = export_bones_and_animations(rig, objects)
-
-        with open(output_filepath, 'w') as f:
-            json.dump(spine, f, indent=2)
-
-        print(f"Bones and Animations were exported to: {output_filepath}")
-
-        return {'FINISHED'}
-
 class BlenderToSpineExporter(bpy.types.Operator):
     bl_idname = "object.blender_to_spine_exporter"
     bl_label = "Export Bones, Meshes and Animations"
     
     def execute(self, context):
-        rig = bpy.context.object
-        objects = find_objects_for_export()
-        output_filepath = bpy.path.abspath("//export.json")
+        return export_spine(export_everything, "Everything was exported")
 
-        meshes = export_everything(rig, objects)
+class BlenderToSpineAnimationsExporter(bpy.types.Operator):
+    bl_idname = "object.blender_to_spine_animations_exporter"
+    bl_label = "Export Animations"
+    
+    def execute(self, context):
+        return export_spine(export_animations, "Animations were exported")
 
-        with open(output_filepath, 'w') as f:
-            json.dump(meshes, f, indent=2)
-
-        print(f"Everything was exported to: {output_filepath}")
-
-        return {'FINISHED'}
+class BlenderToSpineBonesAndAnimationsExporter(bpy.types.Operator):
+    bl_idname = "object.blender_to_spine_bones_and_animations_exporter"
+    bl_label = "Export Bones and Animations"
+    
+    def execute(self, context):
+        return export_spine(export_bones_and_animations, "Bones and Animations were exported")
 
 #endregion
 
@@ -372,27 +418,59 @@ class BlenderToSpineExporter(bpy.types.Operator):
 
 class BlenderToSpineExporterPanel(bpy.types.Panel):
     bl_label = "Blender to Spine Exporter"
-    bl_idname = "OBJECT_PT_blender_to_spine_exporter"
+    bl_idname = "BLENDER_TO_SPINE_EXPORTER_PT_Panel"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Tool"
 
     def draw(self, context):
         layout = self.layout
+        scene = context.scene
+
+        layout.prop(scene, "skeleton_name")
+        layout.prop(scene, "scaling_factor")
         layout.operator("object.blender_to_spine_exporter")
+        layout.operator("object.blender_to_spine_animations_exporter")
         layout.operator("object.blender_to_spine_bones_and_animations_exporter")
 
 #endregion
 
+#region Properties
+
+def register_properties():
+    bpy.types.Scene.skeleton_name = bpy.props.StringProperty(
+        name="Skeleton Name",
+        description="Spine Skeleton name",
+        default=os.path.basename(bpy.data.filepath) if bpy.data.filepath else "skeleton"
+    )
+
+    bpy.types.Scene.scaling_factor = bpy.props.FloatProperty(
+        name="Scaling factor",
+        description="Spine coordinates scaling factor",
+        default=250.0
+    )
+
+def unregister_properties():
+    del bpy.types.Scene.skeleton_name
+    del bpy.types.Scene.scaling_factor
+
+#endregion
+
+#region Bootstrap
+
 def register():
     bpy.utils.register_class(BlenderToSpineExporterPanel)
     bpy.utils.register_class(BlenderToSpineExporter)
+    bpy.utils.register_class(BlenderToSpineAnimationsExporter)
     bpy.utils.register_class(BlenderToSpineBonesAndAnimationsExporter)
 
 def unregister():
     bpy.utils.unregister_class(BlenderToSpineExporterPanel)
     bpy.utils.unregister_class(BlenderToSpineExporter)
+    bpy.utils.unregister_class(BlenderToSpineAnimationsExporter)
     bpy.utils.unregister_class(BlenderToSpineBonesAndAnimationsExporter)
 
 if __name__ == "__main__":
     register()
+
+#endregion
