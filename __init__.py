@@ -62,8 +62,14 @@ def find_rig():
 
     return None
 
+def is_single_mesh(object):
+    return object.name.endswith("_single")
+
+def is_separate_mesh(object):
+    return object.name.endswith("_bones")
+
 def is_exportable_object(object):
-    return object.type == 'MESH' and (object.name.endswith("_bones") or object.name.endswith("_single"))
+    return object.type == 'MESH' and object.visible_get() and (is_separate_mesh(object) or is_single_mesh(object))
 
 def find_exportable_objects(rig):
     objects = []
@@ -211,7 +217,7 @@ def resolve_keyframe_data(frame, translate):
 
 def resolve_spine_mesh_name(object, polygon_index):
     mesh_name_base = resolve_name_base(object)
-    mesh_name_suffix = resolve_name_suffix("mesh", polygon_index)
+    mesh_name_suffix = resolve_name_suffix("mesh", polygon_index) if polygon_index is not None else "mesh"
     return f"{mesh_name_base}_{mesh_name_suffix}"
 
 def find_bone_by_name(bones, name):
@@ -317,9 +323,10 @@ def export_spine_animation_keyframe(bone, vertex, frame, object, scene, camera, 
 
 #region Spine Mesh
 
-def export_spine_mesh_vertices(object, polygon, bones):
+def export_spine_mesh_vertices_from_polygon(object, polygon, bones):
     vertices_2d = project_polygon_vertices_to_camera(object, polygon)
     vertices = []
+
     for _, (x, y) in enumerate(vertices_2d):
         bone_x = scale_value(x)
         bone_y = scale_value(y)
@@ -332,14 +339,17 @@ def export_spine_mesh_vertices(object, polygon, bones):
     
     return vertices
 
-def export_spine_mesh_uvs():
+def export_spine_mesh_uvs_from_polygon():
     return [ 1, 1, 0, 1, 0, 0, 1, 0 ]
 
-def export_spine_mesh_triangles():
+def export_spine_mesh_triangles_from_polygon():
     return [ 1, 2, 3, 1, 3, 0 ]
 
-def export_spine_mesh_hull():
-    return 4
+def export_spine_mesh_parameters(object):
+    return [], [], []
+
+def export_spine_mesh_hull(object):
+    return len(object.data.vertices)
 
 #endregion
 
@@ -364,24 +374,46 @@ def export_spine_attachments(objects, bones):
     attachments = {}
 
     for object in objects:
-
-        for polygon in object.data.polygons:
-            name = resolve_spine_mesh_name(object, polygon.index)
-            vertices = export_spine_mesh_vertices(object, polygon, bones)
-            uvs = export_spine_mesh_uvs()
-            triangles = export_spine_mesh_triangles()
-            hull = export_spine_mesh_hull()
-            attachment ={
-                "type": "mesh",
-                "uvs": uvs,
-                "vertices": vertices,
-                "triangles": triangles,
-                "hull": hull
-            }
-            attachments[name] = {}
-            attachments[name]["plane"] = attachment
+        
+        if is_single_mesh(object):
+            export_spine_attachments_as_single_mesh(object, attachments, bones)
+        else:
+            export_spine_attachments_as_separate_meshes(object, attachments, bones)
 
     return attachments
+
+def export_spine_attachments_as_single_mesh(object, attachments, bones):
+    name = resolve_spine_mesh_name(object, None)
+    vertices, uvs, triangles = export_spine_mesh_parameters(object)
+    hull = export_spine_mesh_hull(object)
+
+    attachment ={
+            "type": "mesh",
+            "uvs": uvs,
+            "vertices": vertices,
+            "triangles": triangles,
+            "hull": hull
+        }
+    attachments[name] = {}
+    attachments[name]["plane"] = attachment
+
+def export_spine_attachments_as_separate_meshes(object, attachments, bones):
+    for polygon in object.data.polygons:
+        name = resolve_spine_mesh_name(object, polygon.index)
+        vertices = export_spine_mesh_vertices_from_polygon(object, polygon, bones)
+        uvs = export_spine_mesh_uvs_from_polygon()
+        triangles = export_spine_mesh_triangles_from_polygon()
+        hull = export_spine_mesh_hull(object)
+
+        attachment ={
+            "type": "mesh",
+            "uvs": uvs,
+            "vertices": vertices,
+            "triangles": triangles,
+            "hull": hull
+        }
+        attachments[name] = {}
+        attachments[name]["plane"] = attachment
 
 #endregion
 
@@ -397,9 +429,9 @@ def export_spine_slots(skins):
 
     return slots
 
-def export_spine_slot(mesh_name):
+def export_spine_slot(name):
     return {
-        "name": mesh_name,
+        "name": name,
         "bone": "root",
         "attachment": "plane"
     }
