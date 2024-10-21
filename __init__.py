@@ -16,38 +16,73 @@ from mathutils import Vector
 
 #region Export Utilities
 
+def resolve_scene_values():
+    scene = bpy.context.scene
+    camera = scene.camera
+    render = scene.render
+    aspect_ratio = render.resolution_x / render.resolution_y
+    return scene, camera, aspect_ratio
+
+def resolve_object(object):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated_object = object.evaluated_get(depsgraph)
+    return evaluated_object
+
+def resolve_animation_values(action):
+    start_frame = int(action.frame_range[0])
+    end_frame = int(action.frame_range[1])
+    return action.name, start_frame, end_frame
+
+
 def reset_animation(rig):
     if rig.animation_data is not None:
         rig.animation_data_clear()
+    
+def update_animation(rig, action):
+    if rig.animation_data is None:
+        rig.animation_data_create()
+    rig.animation_data.action = action
+
+def reset_frames():
+    bpy.context.scene.frame_set(0)
+
+def is_rig_selected():
+    return bpy.context.object.type == 'ARMATURE'
+
+def is_rig(object):
+    return object.type == 'ARMATURE' and object.name.endswith("_rig")
 
 def find_rig():
-    selected_object = bpy.context.object
-
-    if selected_object.type == 'ARMATURE':
-        return selected_object
+    if is_rig_selected():
+        return bpy.context.object
 
     for object in bpy.context.scene.objects:
-        if object.type == 'ARMATURE' and object.name.startswith("rig_"):
+        if is_rig(object):
             return object
 
     return None
 
-def find_objects_for_export(rig):
+def is_exportable_object(object):
+    return object.type == 'MESH' and (object.name.endswith("_bones") or object.name.endswith("_single"))
+
+def find_exportable_objects(rig):
     objects = []
 
     for object in rig.children:
-        if object.type == 'MESH' and object.name.startswith("bones_"):
+        if is_exportable_object(object):
             objects.append(object)
 
     return objects
 
-def export_spine(spine, exporter, message):
+def export_spine(exporter, message):
     rig = find_rig()
 
     if rig is not None:
         spine = exporter(rig)
         save_file(spine)
         notify_user(message)
+        reset_animation(rig)
+        reset_frames()
 
     return {'FINISHED'}
 
@@ -65,20 +100,16 @@ def notify_user(message):
 def resolve_output_filepath():
     return os.path.join(bpy.path.abspath("//"), bpy.context.scene.skeleton_name + ".json") if bpy.context.scene.skeleton_name else "skeleton.json"
 
+def calculate_frame_time(frame):
+    return round_value(frame / bpy.context.scene.render.fps)
+
 #endregion
 
 #region Projection Utilities
 
 def project_object_vertices_to_camera(object):
-    scene = bpy.context.scene
-    camera = scene.camera
-
-    render = scene.render
-    aspect_ratio = render.resolution_x / render.resolution_y
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    evaluated_object = object.evaluated_get(depsgraph)
-
+    scene, camera, aspect_ratio = resolve_scene_values()
+    evaluated_object = resolve_object(object)
     mesh = evaluated_object.to_mesh()
 
     vertices_2d = []
@@ -89,11 +120,7 @@ def project_object_vertices_to_camera(object):
     return vertices_2d
 
 def project_polygon_vertices_to_camera(object, polygon):
-    scene = bpy.context.scene
-    camera = scene.camera
-
-    render = scene.render
-    aspect_ratio = render.resolution_x / render.resolution_y
+    scene, camera, aspect_ratio = resolve_scene_values()
 
     vertices_2d = []
     for vertex_index in polygon.vertices:
@@ -140,16 +167,29 @@ def create_spine_bone_array():
     })
     return bones
 
+def resolve_name_base(object):
+    name = object.name
+    name = name.replace("_bones", "")
+    name = name.replace("_single", "")
+    return name
+
+def resolve_name_suffix(suffix_base, index):
+    return f"{suffix_base}_{index + 1}"
+
 def resolve_spine_bone_name(object, vertex_index):
-    bone_name_suffix = "bone" if vertex_index == 0 else f"bone{vertex_index + 1}"
-    return f"{object.name}_{bone_name_suffix}"
+    bone_name_base = resolve_name_base(object)
+    bone_name_suffix = resolve_name_suffix("bone", vertex_index)
+    return f"{bone_name_base}_{bone_name_suffix}"
 
 def resolve_spine_bone_data(name, vertex_2d):
+    x = scale_value(vertex_2d.x)
+    y = scale_value(vertex_2d.y)
+    
     return {
         "name": name,
         "parent": "root",
-        "x": scale_value(vertex_2d.x),
-        "y": scale_value(vertex_2d.y)
+        "x": x,
+        "y": y
     }
 
 def find_spine_bone_index(bones, x, y):
@@ -159,15 +199,51 @@ def find_spine_bone_index(bones, x, y):
     return -1
 
 def resolve_keyframe_data(frame, translate):
+    time = calculate_frame_time(frame)
+    x = scale_value(translate.x)
+    y = scale_value(translate.y)
+
     return {
-        "time": round_value(frame / bpy.context.scene.render.fps),
-        "x": scale_value(translate.x),
-        "y": scale_value(translate.y)
+        "time": time,
+        "x": x,
+        "y": y
     }
 
 def resolve_spine_mesh_name(object, polygon_index):
-    mesh_name_suffix = "mesh" if polygon_index == 0 else f"mesh{polygon_index + 1}"
-    return f"{object.name}_{mesh_name_suffix}"
+    mesh_name_base = resolve_name_base(object)
+    mesh_name_suffix = resolve_name_suffix("mesh", polygon_index)
+    return f"{mesh_name_base}_{mesh_name_suffix}"
+
+def find_bone_by_name(bones, name):
+    for bone in bones:
+        if bone["name"] == name:
+            return bone
+    return None    
+
+def create_spine_animations():
+    return {}
+
+def create_spine_animation(animations, animation_name):
+    animations[animation_name] = {
+        "bones": {}
+    }
+
+def create_spine_bones_animation(animations, animation_name):
+    animations[animation_name] = {
+        "bones": {}
+    }
+
+def try_create_spine_bone_animation(animations, animation_name, bone_name):
+    if bone_name not in animations[animation_name]["bones"]:
+        create_spine_bone_animation(animations, animation_name, bone_name)
+
+def create_spine_bone_animation(animations, animation_name, bone_name):
+    animations[animation_name]["bones"][bone_name] = {
+        "translate": []
+    }
+
+def update_spine_bone_animation(animations, animation_name, bone_name, keyframe):
+    animations[animation_name]["bones"][bone_name]["translate"].append(keyframe)
 
 #endregion
 
@@ -201,51 +277,41 @@ def export_spine_bones(objects):
 #region Spine Animation
 
 def export_spine_animations(rig, objects, bones):
-    animations = {}
+    scene, camera, aspect_ratio = resolve_scene_values()
+    animations = create_spine_animations()
 
     for action in bpy.data.actions:
-            
+
         if action:
-            scene = bpy.context.scene
-            camera = scene.camera
-            render = scene.render
-            aspect_ratio = render.resolution_x / render.resolution_y
-
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            animation_name = action.name
-            start_frame = int(action.frame_range[0])
-            end_frame = int(action.frame_range[1])
-            animations[animation_name] = {
-                "bones": {}
-            }
-
-            rig.animation_data_create()
-            rig.animation_data.action = action
+            animation_name, animation_start_frame, animation_end_frame = resolve_animation_values(action)            
+            create_spine_bones_animation(animations, animation_name)
+            update_animation(rig, action)
 
             for object in objects:
-                evaluated_object = object.evaluated_get(depsgraph)
+                evaluated_object = resolve_object(object)
 
-                for frame in range(start_frame, end_frame + 1):
+                for frame in range(animation_start_frame, animation_end_frame + 1):
                     bpy.context.scene.frame_set(frame)
 
                     for vertex_index, vertex in enumerate(evaluated_object.data.vertices):
                         bone_name = resolve_spine_bone_name(object, vertex_index)
-                        bone = next((b for b in bones if b["name"] == bone_name), None)
+                        bone = find_bone_by_name(bones, bone_name)
 
                         if bone:
-                            bone_x = normalize_value(bone["x"])
-                            bone_y = normalize_value(bone["y"])
-                            bone_position = Vector((bone_x, bone_y))
-                            if bone_name not in animations[animation_name]["bones"]:
-                                animations[animation_name]["bones"][bone_name] = {
-                                    "translate": []
-                                }
-                            vertex_2d = project_vertex_to_camera(vertex, evaluated_object, scene, camera, aspect_ratio)
-                            translate = vertex_2d - bone_position
-                            keyframe = resolve_keyframe_data(frame, translate)
-                            animations[animation_name]["bones"][bone_name]["translate"].append(keyframe)
+                            keyframe = export_spine_animation_keyframe(bone, vertex, frame, evaluated_object, scene, camera, aspect_ratio)
+                            try_create_spine_bone_animation(animations, animation_name, bone_name)
+                            update_spine_bone_animation(animations, animation_name, bone_name, keyframe)
 
     return animations
+
+def export_spine_animation_keyframe(bone, vertex, frame, object, scene, camera, aspect_ratio):
+    bone_x = normalize_value(bone["x"])
+    bone_y = normalize_value(bone["y"])
+    bone_position = Vector((bone_x, bone_y))
+    vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
+    translate = vertex_2d - bone_position
+    keyframe = resolve_keyframe_data(frame, translate)
+    return keyframe
 
 #endregion
 
@@ -254,7 +320,7 @@ def export_spine_animations(rig, objects, bones):
 def export_spine_mesh_vertices(object, polygon, bones):
     vertices_2d = project_polygon_vertices_to_camera(object, polygon)
     vertices = []
-    for index, (x, y) in enumerate(vertices_2d):
+    for _, (x, y) in enumerate(vertices_2d):
         bone_x = scale_value(x)
         bone_y = scale_value(y)
         bone_index = find_spine_bone_index(bones, bone_x, bone_y)
@@ -343,9 +409,7 @@ def export_spine_slot(mesh_name):
 #region Exporters
 
 def export_animations(rig):
-    reset_animation(rig)
-    
-    objects = find_objects_for_export(rig)
+    objects = find_exportable_objects(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
     animations = export_spine_animations(rig, objects, bones)
@@ -356,9 +420,7 @@ def export_animations(rig):
     }
 
 def export_bones_and_animations(rig):
-    reset_animation(rig)
-    
-    objects = find_objects_for_export(rig)
+    objects = find_exportable_objects(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
     animations = export_spine_animations(rig, objects, bones)
@@ -370,9 +432,7 @@ def export_bones_and_animations(rig):
     }
 
 def export_everything(rig):
-    reset_animation(rig)
-
-    objects = find_objects_for_export(rig)
+    objects = find_exportable_objects(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
     skins = export_spine_skins(objects, bones)
@@ -441,7 +501,7 @@ def register_properties():
     bpy.types.Scene.skeleton_name = bpy.props.StringProperty(
         name="Skeleton Name",
         description="Spine Skeleton name",
-        default=os.path.basename(bpy.data.filepath) if bpy.data.filepath else "skeleton"
+        default="skeleton"
     )
 
     bpy.types.Scene.scaling_factor = bpy.props.FloatProperty(
@@ -459,12 +519,14 @@ def unregister_properties():
 #region Bootstrap
 
 def register():
+    register_properties()
     bpy.utils.register_class(BlenderToSpineExporterPanel)
     bpy.utils.register_class(BlenderToSpineExporter)
     bpy.utils.register_class(BlenderToSpineAnimationsExporter)
     bpy.utils.register_class(BlenderToSpineBonesAndAnimationsExporter)
 
 def unregister():
+    unregister_properties()
     bpy.utils.unregister_class(BlenderToSpineExporterPanel)
     bpy.utils.unregister_class(BlenderToSpineExporter)
     bpy.utils.unregister_class(BlenderToSpineAnimationsExporter)
