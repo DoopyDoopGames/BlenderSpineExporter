@@ -6,9 +6,9 @@ bl_info = {
 
 #region Imports
 
+import bmesh
 import bpy
 import bpy_extras
-import bmesh
 import json
 from mathutils import Vector
 import os
@@ -249,15 +249,6 @@ def round_value(value):
 
 #region Spine Utilities
 
-def create_spine_bone_array():
-    bones = []
-    bones.append({
-        "name": "root",
-        "x": 0,
-        "y": 0
-    })
-    return bones
-
 def resolve_name_base(object):
     name = object.name
     name = name.replace("_bones", "")
@@ -271,6 +262,15 @@ def resolve_spine_bone_name(object, vertex_index):
     bone_name_base = resolve_name_base(object)
     bone_name_suffix = resolve_name_suffix("bone", vertex_index)
     return f"{bone_name_base}_{bone_name_suffix}"
+
+def create_spine_bone_array():
+    bones = []
+    bones.append({
+        "name": "root",
+        "x": 0,
+        "y": 0
+    })
+    return bones
 
 def resolve_spine_bone_data(name, vertex_2d):
     x = scale_value(vertex_2d.x)
@@ -289,7 +289,13 @@ def find_spine_bone_index(bones, x, y):
             return bones.index(bone)
     return -1
 
-def resolve_keyframe_data(frame, translate):
+def find_spine_bone_by_name(bones, name):
+    for bone in bones:
+        if bone["name"] == name:
+            return bone
+    return None
+
+def resolve_spine_keyframe_data(frame, translate):
     time = calculate_frame_time(frame)
     x = scale_value(translate.x)
     y = scale_value(translate.y)
@@ -304,12 +310,6 @@ def resolve_spine_mesh_name(object, polygon_index):
     mesh_name_base = resolve_name_base(object)
     mesh_name_suffix = resolve_name_suffix("mesh", polygon_index) if polygon_index is not None else "mesh"
     return f"{mesh_name_base}_{mesh_name_suffix}"
-
-def find_bone_by_name(bones, name):
-    for bone in bones:
-        if bone["name"] == name:
-            return bone
-    return None    
 
 def create_spine_animations():
     return {}
@@ -335,6 +335,20 @@ def create_spine_bone_animation(animations, animation_name, bone_name):
 
 def update_spine_bone_animation(animations, animation_name, bone_name, keyframe):
     animations[animation_name]["bones"][bone_name]["translate"].append(keyframe)
+
+def update_spine_attachment(name, vertices, uvs, triangles, hull, attachments):
+    attachment = resolve_spine_attachment_data(vertices, uvs, triangles, hull)
+    attachments[name] = {}
+    attachments[name]["plane"] = attachment
+
+def resolve_spine_attachment_data(vertices, uvs, triangles, hull):
+    return {
+        "type": "mesh",
+        "vertices": vertices,
+        "uvs": uvs,
+        "triangles": triangles,
+        "hull": hull
+    }
 
 #endregion
 
@@ -386,7 +400,7 @@ def export_spine_animations(rig, objects, bones):
 
                     for vertex_index, vertex in enumerate(evaluated_object.data.vertices):
                         bone_name = resolve_spine_bone_name(object, vertex_index)
-                        bone = find_bone_by_name(bones, bone_name)
+                        bone = find_spine_bone_by_name(bones, bone_name)
 
                         if bone:
                             keyframe = export_spine_animation_keyframe(bone, vertex, frame, evaluated_object, scene, camera, aspect_ratio)
@@ -401,7 +415,7 @@ def export_spine_animation_keyframe(bone, vertex, frame, object, scene, camera, 
     bone_position = Vector((bone_x, bone_y))
     vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
     translate = vertex_2d - bone_position
-    keyframe = resolve_keyframe_data(frame, translate)
+    keyframe = resolve_spine_keyframe_data(frame, translate)
     return keyframe
 
 #endregion
@@ -480,7 +494,7 @@ def export_spine_mesh_uvs_from_mesh(object, boundary):
             loop = object.data.loops[loop_index]
             vertex_index = loop.vertex_index
             boundary_index = boundary.index(vertex_index)
-            uv = uv_layer[loop_index].uv
+            uv = uv_layer[boundary_index].uv
             u_index = boundary_index * 2
             v_index = boundary_index * 2 + 1
             uvs[u_index] = uv.x
@@ -525,31 +539,13 @@ def export_spine_attachments(objects, bones):
 def export_spine_attachments_as_single_mesh(object, attachments, bones):
     name = resolve_spine_mesh_name(object, None)
     vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_mesh(object, bones)
-
-    attachment ={
-            "type": "mesh",
-            "uvs": uvs,
-            "vertices": vertices,
-            "triangles": triangles,
-            "hull": hull
-        }
-    attachments[name] = {}
-    attachments[name]["plane"] = attachment
+    update_spine_attachment(name, vertices, uvs, triangles, hull, attachments)
 
 def export_spine_attachments_as_separate_meshes(object, attachments, bones):
     for polygon in object.data.polygons:
         name = resolve_spine_mesh_name(object, polygon.index)
         vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_polygon(object, polygon, bones)
-
-        attachment ={
-            "type": "mesh",
-            "uvs": uvs,
-            "vertices": vertices,
-            "triangles": triangles,
-            "hull": hull
-        }
-        attachments[name] = {}
-        attachments[name]["plane"] = attachment
+        update_spine_attachment(name, vertices, uvs, triangles, hull, attachments)
 
 #endregion
 
@@ -673,7 +669,7 @@ def register_properties():
     )
 
     bpy.types.Scene.scaling_factor = bpy.props.FloatProperty(
-        name="Scaling factor",
+        name="Scaling Factor",
         description="Spine coordinates scaling factor",
         default=250.0
     )
