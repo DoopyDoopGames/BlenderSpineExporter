@@ -6,11 +6,12 @@ bl_info = {
 
 #region Imports
 
-import os
 import bpy
 import bpy_extras
+import bmesh
 import json
 from mathutils import Vector
+import os
 
 #endregion
 
@@ -108,6 +109,90 @@ def resolve_output_filepath():
 
 def calculate_frame_time(frame):
     return round_value(frame / bpy.context.scene.render.fps)
+
+def do_with_bmesh(object, action, *arguments):
+    mesh = bmesh.new()
+    mesh.from_mesh(object.data)
+    result = action(mesh, *arguments)
+    mesh.to_mesh(object.data)
+    mesh.free()
+    return result
+
+def export_boundary_edges(object):
+    return do_with_bmesh(object, export_boundary_edges_from_bmesh)
+
+def export_boundary_edges_from_bmesh(mesh):
+    boundary_edges = []
+
+    for edge in mesh.edges:
+        
+        if edge.is_boundary:
+            boundary_edges.append(edge)
+
+    return boundary_edges
+
+def export_boundary_vertices(object):
+    return do_with_bmesh(object, export_boundary_vertices_from_bmesh)
+
+def export_boundary_vertices_from_bmesh(mesh):
+    boundary_vertices = []
+
+    for vertex in mesh.verts:
+
+        if vertex.is_boundary and vertex not in boundary_vertices:
+            boundary_vertices.append(vertex)
+
+    return boundary_vertices
+
+def resolve_boundary_from_bmesh(mesh, object):
+    boundary_edges = export_boundary_edges_from_bmesh(mesh)
+    boundary_vertices = export_boundary_vertices_from_bmesh(mesh)
+
+    start_vertex = boundary_vertices[0]
+    boundary_vertex_indices = [start_vertex.index]
+    current_vertex = start_vertex
+
+    while len(boundary_vertex_indices) < len(boundary_vertices):
+
+        for edge in boundary_edges:
+
+            if current_vertex in edge.verts:
+                next_vertex = edge.other_vert(current_vertex)
+
+                if next_vertex.index not in boundary_vertex_indices:
+                    boundary_vertex_indices.append(next_vertex.index)
+                    current_vertex = next_vertex
+                    break
+
+    return boundary_vertex_indices
+
+def resolve_boundary(object):
+    boundary = do_with_bmesh(object, resolve_boundary_from_bmesh, object)
+    return boundary
+
+def resolve_triangles_from_bmesh(mesh, boundary):
+    triangles = []
+
+    for face in mesh.faces:
+        vertex1 = face.verts[0].index
+        vertex2 = face.verts[1].index
+        vertex3 = face.verts[2].index
+        vertex4 = face.verts[3].index
+
+        boundary_vertex1 = boundary.index(vertex1)
+        boundary_vertex2 = boundary.index(vertex2)
+        boundary_vertex3 = boundary.index(vertex3)
+        boundary_vertex4 = boundary.index(vertex4)
+
+        triangles.append(boundary_vertex1)
+        triangles.append(boundary_vertex2)
+        triangles.append(boundary_vertex3)
+
+        triangles.append(boundary_vertex3)
+        triangles.append(boundary_vertex4)
+        triangles.append(boundary_vertex1)
+    
+    return triangles
 
 #endregion
 
@@ -323,6 +408,13 @@ def export_spine_animation_keyframe(bone, vertex, frame, object, scene, camera, 
 
 #region Spine Mesh
 
+def export_spine_mesh_parameters_from_polygon(object, polygon, bones):
+    vertices = export_spine_mesh_vertices_from_polygon(object, polygon, bones)
+    uvs = export_spine_mesh_uvs_from_polygon()
+    triangles = export_spine_mesh_triangles_from_polygon()
+    hull = export_spine_mesh_hull_from_polygon(object)
+    return vertices, uvs, triangles, hull
+
 def export_spine_mesh_vertices_from_polygon(object, polygon, bones):
     vertices_2d = project_polygon_vertices_to_camera(object, polygon)
     vertices = []
@@ -345,11 +437,59 @@ def export_spine_mesh_uvs_from_polygon():
 def export_spine_mesh_triangles_from_polygon():
     return [ 1, 2, 3, 1, 3, 0 ]
 
-def export_spine_mesh_parameters(object):
-    return [], [], []
-
-def export_spine_mesh_hull(object):
+def export_spine_mesh_hull_from_polygon(object):
     return len(object.data.vertices)
+
+def export_spine_mesh_parameters_from_mesh(object, bones):
+    boundary = resolve_boundary(object)
+    vertices = export_spine_mesh_vertices_from_mesh(object, boundary, bones)
+    triangles = export_spine_mesh_triangles_from_mesh(object, boundary)
+    uvs = export_spine_mesh_uvs_from_mesh(object, boundary)
+    hull = export_spine_mesh_hull_from_mesh(boundary)
+    return vertices, uvs, triangles, hull
+
+def export_spine_mesh_vertices_from_mesh(object, boundary, bones):
+    vertices_2d = project_object_vertices_to_camera(object)
+    vertices = []
+
+    for vertex_index in boundary:
+        x = vertices_2d[vertex_index].x
+        y = vertices_2d[vertex_index].y
+        bone_x = scale_value(x)
+        bone_y = scale_value(y)
+        bone_index = find_spine_bone_index(bones, bone_x, bone_y)
+        vertices.append(1)
+        vertices.append(bone_index)
+        vertices.append(0)
+        vertices.append(0)
+        vertices.append(1)
+    
+    return vertices
+
+def export_spine_mesh_triangles_from_mesh(object, boundary):
+    return do_with_bmesh(object, resolve_triangles_from_bmesh, boundary)
+
+def export_spine_mesh_uvs_from_mesh(object, boundary):
+    length = len(boundary) * 2
+    uvs = [None] * length 
+    uv_layer = object.data.uv_layers.active.data
+
+    for polygon in object.data.polygons:
+
+        for loop_index in polygon.loop_indices:
+            loop = object.data.loops[loop_index]
+            vertex_index = loop.vertex_index
+            boundary_index = boundary.index(vertex_index)
+            uv = uv_layer[loop_index].uv
+            u_index = boundary_index * 2
+            v_index = boundary_index * 2 + 1
+            uvs[u_index] = uv.x
+            uvs[v_index] = uv.y
+
+    return uvs
+
+def export_spine_mesh_hull_from_mesh(boundary):
+    return len(boundary)
 
 #endregion
 
@@ -384,8 +524,7 @@ def export_spine_attachments(objects, bones):
 
 def export_spine_attachments_as_single_mesh(object, attachments, bones):
     name = resolve_spine_mesh_name(object, None)
-    vertices, uvs, triangles = export_spine_mesh_parameters(object)
-    hull = export_spine_mesh_hull(object)
+    vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_mesh(object, bones)
 
     attachment ={
             "type": "mesh",
@@ -400,10 +539,7 @@ def export_spine_attachments_as_single_mesh(object, attachments, bones):
 def export_spine_attachments_as_separate_meshes(object, attachments, bones):
     for polygon in object.data.polygons:
         name = resolve_spine_mesh_name(object, polygon.index)
-        vertices = export_spine_mesh_vertices_from_polygon(object, polygon, bones)
-        uvs = export_spine_mesh_uvs_from_polygon()
-        triangles = export_spine_mesh_triangles_from_polygon()
-        hull = export_spine_mesh_hull(object)
+        vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_polygon(object, polygon, bones)
 
         attachment ={
             "type": "mesh",
