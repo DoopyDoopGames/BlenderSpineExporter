@@ -25,15 +25,18 @@ def resolve_scene_values():
     return scene, camera, aspect_ratio
 
 def resolve_object(object):
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    evaluated_object = object.evaluated_get(depsgraph)
-    return evaluated_object
+
+    if object.type == 'MESH':
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated_object = object.evaluated_get(depsgraph)
+        return evaluated_object
+
+    return object
 
 def resolve_animation_values(action):
     start_frame = int(action.frame_range[0])
     end_frame = int(action.frame_range[1])
     return action.name, start_frame, end_frame
-
 
 def reset_animation(rig):
     if rig.animation_data is not None:
@@ -63,21 +66,35 @@ def find_rig():
 
     return None
 
-def is_single_mesh(object):
+def is_exportable_single_mesh(object):
     return object.name.endswith("_single")
 
-def is_separate_mesh(object):
+def is_exportable_separate_mesh(object):
     return object.name.endswith("_bones")
 
-def is_exportable_object(object):
-    return object.type == 'MESH' and object.visible_get() and (is_separate_mesh(object) or is_single_mesh(object))
+def is_exportable_empty(object):
+    return object.name.endswith("_extra")
 
-def find_exportable_objects(rig):
+def is_exportable_object(object):
+    if object.visible_get():
+        
+        if object.type == 'MESH':
+            return is_exportable_separate_mesh(object) or is_exportable_single_mesh(object)
+
+        if object.type == 'EMPTY':
+            return is_exportable_empty(object)
+    
+    return False
+
+def find_exportable_objects(parent):
     objects = []
 
-    for object in rig.children:
+    for object in parent.children:
         if is_exportable_object(object):
             objects.append(object)
+
+        if object.children:
+            objects.extend(find_exportable_objects(object))
 
     return objects
 
@@ -199,36 +216,44 @@ def resolve_triangles_from_bmesh(mesh, boundary):
 #region Projection Utilities
 
 def project_object_vertices_to_camera(object):
-    scene, camera, aspect_ratio = resolve_scene_values()
     evaluated_object = resolve_object(object)
     mesh = evaluated_object.to_mesh()
 
+    parent_coordinates = object.parent.matrix_world.translation if object.parent and object.parent.type == 'EMPTY' else Vector((0, 0, 0))
+    parent_2d = project_point_to_camera(parent_coordinates)
+
     vertices_2d = []
     for vertex in mesh.vertices:
-        vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
+        vertex_2d = project_vertex_to_camera(vertex, object) - parent_2d
         vertices_2d.append(vertex_2d)
 
     return vertices_2d
 
 def project_polygon_vertices_to_camera(object, polygon):
-    scene, camera, aspect_ratio = resolve_scene_values()
-
     vertices_2d = []
     for vertex_index in polygon.vertices:
         vertex = object.data.vertices[vertex_index]
-        vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
+        vertex_2d = project_vertex_to_camera(vertex, object)
         vertices_2d.append(vertex_2d)
 
     return vertices_2d
 
-def project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio):
-    camera_coordinates = object.matrix_world @ vertex.co
-    vertex_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, camera_coordinates)
-    return normalize_vertex_from_center(vertex_2d, aspect_ratio)
+def project_vertex_to_camera(vertex, object):
+    coordinates = object.matrix_world @ vertex.co
+    return project_point_to_camera(coordinates)
 
-def normalize_vertex_from_center(vertex_2d, aspect_ratio):
-    x = round_value(((vertex_2d.x - 0.5) * aspect_ratio) * 2)
-    y = round_value((vertex_2d.y - 0.5) * 2)
+def project_empty_to_camera(empty):
+    coordinates = empty.matrix_world.translation
+    return project_point_to_camera(coordinates)
+
+def project_point_to_camera(point):
+    scene, camera, aspect_ratio = resolve_scene_values()
+    point_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, point)
+    return normalize_point_from_center(point_2d, aspect_ratio)
+
+def normalize_point_from_center(point_2d, aspect_ratio):
+    x = round_value(((point_2d.x - 0.5) * aspect_ratio) * 2)
+    y = round_value((point_2d.y - 0.5) * 2)
     return Vector((x, y))
 
 def resolve_scale_factor():
@@ -253,6 +278,7 @@ def resolve_name_base(object):
     name = object.name
     name = name.replace("_bones", "")
     name = name.replace("_single", "")
+    name = name.replace("_extra", "")
     return name
 
 def resolve_name_suffix(suffix_base, index):
@@ -263,6 +289,12 @@ def resolve_spine_bone_name(object, vertex_index):
     bone_name_suffix = resolve_name_suffix("bone", vertex_index)
     return f"{bone_name_base}_{bone_name_suffix}"
 
+def resolve_bone_parent(object):
+    if object.parent and object.parent.type == 'EMPTY':
+        name = resolve_name_base(object.parent)
+        return name
+    return "root"
+
 def create_spine_bone_array():
     bones = []
     bones.append({
@@ -272,13 +304,13 @@ def create_spine_bone_array():
     })
     return bones
 
-def resolve_spine_bone_data(name, vertex_2d):
+def resolve_spine_bone_data(name, parent, vertex_2d):
     x = scale_value(vertex_2d.x)
     y = scale_value(vertex_2d.y)
     
     return {
         "name": name,
-        "parent": "root",
+        "parent": parent,
         "x": x,
         "y": y
     }
@@ -368,11 +400,20 @@ def export_spine_bones(objects):
     
     for object in objects:
 
-        vertices_2d = project_object_vertices_to_camera(object)
+        if (object.type == 'MESH'):
+            vertices_2d = project_object_vertices_to_camera(object)
 
-        for vertex_index, vertex_2d in enumerate(vertices_2d):
-            bone_name = resolve_spine_bone_name(object, vertex_index)
-            bone = resolve_spine_bone_data(bone_name, vertex_2d)
+            for vertex_index, vertex_2d in enumerate(vertices_2d):
+                bone_name = resolve_spine_bone_name(object, vertex_index)
+                bone_parent = resolve_bone_parent(object)
+                bone = resolve_spine_bone_data(bone_name, bone_parent, vertex_2d)
+                bones.append(bone)
+        
+        if (object.type == 'EMPTY'):
+            empty_2d = project_empty_to_camera(object)
+            bone_name = resolve_name_base(object)
+            bone_parent = resolve_bone_parent(object)
+            bone = resolve_spine_bone_data(bone_name, bone_parent, empty_2d)
             bones.append(bone)
 
     return bones
@@ -398,12 +439,23 @@ def export_spine_animations(rig, objects, bones):
                 for frame in range(animation_start_frame, animation_end_frame + 1):
                     bpy.context.scene.frame_set(frame)
 
-                    for vertex_index, vertex in enumerate(evaluated_object.data.vertices):
-                        bone_name = resolve_spine_bone_name(object, vertex_index)
+                    if object.type == 'MESH':
+
+                        for vertex_index, vertex in enumerate(evaluated_object.data.vertices):
+                            bone_name = resolve_spine_bone_name(object, vertex_index)
+                            bone = find_spine_bone_by_name(bones, bone_name)
+
+                            if bone:
+                                keyframe = export_spine_animation_keyframe(bone, vertex, frame, evaluated_object, scene, camera, aspect_ratio)
+                                try_create_spine_bone_animation(animations, animation_name, bone_name)
+                                update_spine_bone_animation(animations, animation_name, bone_name, keyframe)
+                    
+                    if object.type == 'EMPTY':
+                        bone_name = resolve_name_base(object)
                         bone = find_spine_bone_by_name(bones, bone_name)
 
                         if bone:
-                            keyframe = export_spine_animation_keyframe(bone, vertex, frame, evaluated_object, scene, camera, aspect_ratio)
+                            keyframe = export_spine_animation_keyframe(bone, Vector((0, 0)), frame, evaluated_object, scene, camera, aspect_ratio)
                             try_create_spine_bone_animation(animations, animation_name, bone_name)
                             update_spine_bone_animation(animations, animation_name, bone_name, keyframe)
 
@@ -529,7 +581,7 @@ def export_spine_attachments(objects, bones):
 
     for object in objects:
         
-        if is_single_mesh(object):
+        if is_exportable_single_mesh(object):
             export_spine_attachments_as_single_mesh(object, attachments, bones)
         else:
             export_spine_attachments_as_separate_meshes(object, attachments, bones)
@@ -587,12 +639,12 @@ def export_bones_and_animations(rig):
     objects = find_exportable_objects(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
-    animations = export_spine_animations(rig, objects, bones)
+    # animations = export_spine_animations(rig, objects, bones)
 
     return {
         "skeleton": skeleton,
         "bones": bones,
-        "animations": animations
+        # "animations": animations
     }
 
 def export_everything(rig):
