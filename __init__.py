@@ -219,12 +219,9 @@ def project_object_vertices_to_camera(object):
     evaluated_object = resolve_object(object)
     mesh = evaluated_object.to_mesh()
 
-    parent_coordinates = object.parent.matrix_world.translation if object.parent and object.parent.type == 'EMPTY' else Vector((0, 0, 0))
-    parent_2d = project_point_to_camera(parent_coordinates)
-
     vertices_2d = []
     for vertex in mesh.vertices:
-        vertex_2d = project_vertex_to_camera(vertex, object) - parent_2d
+        vertex_2d = project_vertex_to_camera(vertex, object)
         vertices_2d.append(vertex_2d)
 
     return vertices_2d
@@ -239,8 +236,11 @@ def project_polygon_vertices_to_camera(object, polygon):
     return vertices_2d
 
 def project_vertex_to_camera(vertex, object):
+    parent_coordinates = object.parent.matrix_world.translation if object.parent and object.parent.type == 'EMPTY' else Vector((0, 0, 0))
+    parent_2d = project_point_to_camera(parent_coordinates)    
     coordinates = object.matrix_world @ vertex.co
-    return project_point_to_camera(coordinates)
+    coordinates_2d = project_point_to_camera(coordinates)
+    return coordinates_2d - parent_2d
 
 def project_empty_to_camera(empty):
     coordinates = empty.matrix_world.translation
@@ -446,27 +446,37 @@ def export_spine_animations(rig, objects, bones):
                             bone = find_spine_bone_by_name(bones, bone_name)
 
                             if bone:
-                                keyframe = export_spine_animation_keyframe(bone, vertex, frame, evaluated_object, scene, camera, aspect_ratio)
+                                keyframe = export_vertex_spine_animation_keyframe(bone, vertex, frame, evaluated_object)
                                 try_create_spine_bone_animation(animations, animation_name, bone_name)
                                 update_spine_bone_animation(animations, animation_name, bone_name, keyframe)
                     
                     if object.type == 'EMPTY':
+
                         bone_name = resolve_name_base(object)
                         bone = find_spine_bone_by_name(bones, bone_name)
 
                         if bone:
-                            keyframe = export_spine_animation_keyframe(bone, Vector((0, 0)), frame, evaluated_object, scene, camera, aspect_ratio)
+                            keyframe = export_empty_spine_animation_keyframe(bone, frame, evaluated_object)
                             try_create_spine_bone_animation(animations, animation_name, bone_name)
                             update_spine_bone_animation(animations, animation_name, bone_name, keyframe)
 
     return animations
 
-def export_spine_animation_keyframe(bone, vertex, frame, object, scene, camera, aspect_ratio):
+def export_vertex_spine_animation_keyframe(bone, vertex, frame, object):
     bone_x = normalize_value(bone["x"])
     bone_y = normalize_value(bone["y"])
     bone_position = Vector((bone_x, bone_y))
-    vertex_2d = project_vertex_to_camera(vertex, object, scene, camera, aspect_ratio)
-    translate = vertex_2d - bone_position
+    point_2d = project_vertex_to_camera(vertex, object)
+    translate = point_2d - bone_position
+    keyframe = resolve_spine_keyframe_data(frame, translate)
+    return keyframe
+
+def export_empty_spine_animation_keyframe(bone, frame, object):
+    bone_x = normalize_value(bone["x"])
+    bone_y = normalize_value(bone["y"])
+    bone_position = Vector((bone_x, bone_y))
+    point_2d = project_empty_to_camera(object)
+    translate = point_2d - bone_position
     keyframe = resolve_spine_keyframe_data(frame, translate)
     return keyframe
 
@@ -639,12 +649,12 @@ def export_bones_and_animations(rig):
     objects = find_exportable_objects(rig)
     skeleton = export_spine_skeleton()
     bones = export_spine_bones(objects)
-    # animations = export_spine_animations(rig, objects, bones)
+    animations = export_spine_animations(rig, objects, bones)
 
     return {
         "skeleton": skeleton,
         "bones": bones,
-        # "animations": animations
+        "animations": animations
     }
 
 def export_everything(rig):
