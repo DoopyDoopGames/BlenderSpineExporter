@@ -25,7 +25,6 @@ def resolve_scene_values():
     return scene, camera, aspect_ratio
 
 def resolve_object(object):
-
     if object.type == 'MESH':
         depsgraph = bpy.context.evaluated_depsgraph_get()
         evaluated_object = object.evaluated_get(depsgraph)
@@ -593,7 +592,7 @@ def export_spine_attachments(objects, bones):
         
         if is_exportable_single_mesh(object):
             export_spine_attachments_as_single_mesh(object, attachments, bones)
-        else:
+        elif is_exportable_separate_mesh(object):
             export_spine_attachments_as_separate_meshes(object, attachments, bones)
 
     return attachments
@@ -604,10 +603,11 @@ def export_spine_attachments_as_single_mesh(object, attachments, bones):
     update_spine_attachment(name, vertices, uvs, triangles, hull, attachments)
 
 def export_spine_attachments_as_separate_meshes(object, attachments, bones):
-    for polygon in object.data.polygons:
-        name = resolve_spine_mesh_name(object, polygon.index)
-        vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_polygon(object, polygon, bones)
-        update_spine_attachment(name, vertices, uvs, triangles, hull, attachments)
+    if getattr(object, "data", None) and getattr(object.data, "polygons", None):
+        for polygon in object.data.polygons:
+            name = resolve_spine_mesh_name(object, polygon.index)
+            vertices, uvs, triangles, hull = export_spine_mesh_parameters_from_polygon(object, polygon, bones)
+            update_spine_attachment(name, vertices, uvs, triangles, hull, attachments)
 
 #endregion
 
