@@ -10,7 +10,8 @@ import bmesh
 import bpy
 import bpy_extras
 import json
-from mathutils import Vector
+import math
+from mathutils import Vector, Matrix
 import os
 
 #endregion
@@ -31,6 +32,22 @@ def resolve_object(object):
         return evaluated_object
 
     return object
+
+def resolve_object_basis(object):
+    world_matrix = object.matrix_world
+    return world_matrix.to_3x3()
+
+def resolve_object_scale(basis):
+    scale_x = basis.col[0].length
+    scale_y = basis.col[1].length
+    return Vector((scale_x, scale_y))
+
+def resolve_object_rotation_angle(basis):
+    x_axis = basis.col[0].xy
+    return math.atan2(x_axis.y, x_axis.x)
+
+def resolve_world_axes():
+    return Vector((1, 0, 0)), Vector((0, 1, 0))
 
 def resolve_animation_values(action):
     start_frame = int(action.frame_range[0])
@@ -74,6 +91,9 @@ def is_exportable_separate_mesh(object):
 def is_exportable_empty(object):
     return object.name.endswith("_extra")
 
+def is_exportable_transforms_empty(object):
+    return object.name.endswith("_transforms")
+
 def is_exportable_object(object):
     if object.visible_get():
         
@@ -81,7 +101,7 @@ def is_exportable_object(object):
             return is_exportable_separate_mesh(object) or is_exportable_single_mesh(object)
 
         if object.type == 'EMPTY':
-            return is_exportable_empty(object)
+            return is_exportable_empty(object) or is_exportable_transforms_empty(object)
     
     return False
 
@@ -115,7 +135,6 @@ def save_file(spine):
     with open(output_filepath, 'w') as f:
         json.dump(spine, f, indent=2)
 
-
 def notify_user(message):
     output_filepath = resolve_output_filepath()
     print(f"{message} to: {output_filepath}")
@@ -125,6 +144,9 @@ def resolve_output_filepath():
 
 def calculate_frame_time(frame):
     return round_value(frame / bpy.context.scene.render.fps)
+
+def calculate_angle_from_vertical(vector):
+    return math.degrees(math.atan2(vector.x, vector.y))
 
 def do_with_bmesh(object, action, *arguments):
     mesh = bmesh.new()
@@ -239,9 +261,37 @@ def project_vertex_to_camera(vertex, object):
     parent_2d = project_point_to_camera(parent_coordinates)    
     coordinates = object.matrix_world @ vertex.co
     coordinates_2d = project_point_to_camera(coordinates)
-    return coordinates_2d - parent_2d
+    return { 
+        "position": coordinates_2d - parent_2d
+    }
 
 def project_empty_to_camera(empty):
+    if (is_exportable_empty(empty)):
+        return project_empty_position_to_camera(empty)
+    return project_empty_transforms_to_camera(empty)
+
+def project_empty_position_to_camera(empty):
+    return { 
+        "position": project_empty_point_to_camera(empty)
+    }
+
+def project_empty_transforms_to_camera(empty):
+    basis = resolve_object_basis(empty)
+    angle = resolve_object_rotation_angle(basis)
+    scale = resolve_object_scale(basis)
+    axis_x_2d, axis_y_2d = project_axes_to_camera(angle)
+
+    point_2d = project_empty_point_to_camera(empty)
+    shear_2d = project_shear_to_camera(axis_x_2d, axis_y_2d)
+    scale_2d = project_scale_to_camera(scale, axis_x_2d, axis_y_2d)
+
+    return { 
+        "position": point_2d,
+        "scale": scale_2d,
+        "shear": shear_2d
+    }
+
+def project_empty_point_to_camera(empty):
     coordinates = empty.matrix_world.translation
     return project_point_to_camera(coordinates)
 
@@ -254,6 +304,36 @@ def normalize_point_from_center(point_2d, aspect_ratio):
     x = round_value(((point_2d.x - 0.5) * aspect_ratio) * 2)
     y = round_value((point_2d.y - 0.5) * 2)
     return Vector((x, y))
+
+def project_shear_to_camera(axis_x_2d, axis_y_2d):
+    normalized_axis_x_2d = axis_x_2d.normalized()
+    normalized_axis_y_2d = axis_y_2d.normalized()
+
+    shear_x = 90 - calculate_angle_from_vertical(normalized_axis_x_2d)
+    shear_y = -1 * calculate_angle_from_vertical(normalized_axis_y_2d)
+    return Vector((shear_x, shear_y))
+
+def project_scale_to_camera(scale, axis_x_2d, axis_y_2d):
+    scale_x = axis_x_2d.length * scale.x
+    scale_y = axis_y_2d.length * scale.y
+    return Vector((scale_x, scale_y))
+
+def project_axes_to_camera(angle):
+    scene, camera, aspect_ratio = resolve_scene_values()
+    camera_inverted = camera.matrix_world.inverted()
+    world_x, world_y = resolve_world_axes()
+
+    rotation_matrix = Matrix.Rotation(angle, 4, 'Z')
+    rotated_world_x = rotation_matrix @ world_x
+    rotated_world_y = rotation_matrix @ world_y
+
+    camera_3x3 = camera_inverted.to_3x3()
+    camera_x = camera_3x3 @ rotated_world_x
+    camera_y = camera_3x3 @ rotated_world_y
+
+    axis_x_2d = Vector((camera_x.x, camera_x.y))
+    axis_y_2d = Vector((camera_y.x, camera_y.y))
+    return axis_x_2d, axis_y_2d
 
 def resolve_scale_factor():
     return bpy.context.scene.scaling_factor if bpy.context.scene.scaling_factor > 0 else 1
@@ -278,6 +358,7 @@ def resolve_name_base(object):
     name = name.replace("_bones", "")
     name = name.replace("_single", "")
     name = name.replace("_extra", "")
+    name = name.replace("_transforms", "")
     return name
 
 def resolve_name_suffix(suffix_base, index):
@@ -303,16 +384,25 @@ def create_spine_bone_array():
     })
     return bones
 
-def resolve_spine_bone_data(name, parent, vertex_2d):
-    x = scale_value(vertex_2d.x)
-    y = scale_value(vertex_2d.y)
-    
-    return {
+def resolve_spine_bone_data(name, parent, point_2d):
+    spine_bone_data = {
         "name": name,
         "parent": parent,
-        "x": x,
-        "y": y
     }
+
+    if "position" in point_2d:
+        spine_bone_data["x"] = scale_value(point_2d["position"].x)
+        spine_bone_data["y"] = scale_value(point_2d["position"].y)
+    
+    if "shear" in point_2d:
+        spine_bone_data["shearX"] = point_2d["shear"].x
+        spine_bone_data["shearY"] = point_2d["shear"].y
+    
+    if "scale" in point_2d:
+        spine_bone_data["scaleX"] = point_2d["scale"].x
+        spine_bone_data["scaleY"] = point_2d["scale"].y
+
+    return spine_bone_data
 
 def find_spine_bone_index(bones, x, y):
     for bone in bones:
@@ -327,15 +417,29 @@ def find_spine_bone_by_name(bones, name):
     return None
 
 def resolve_spine_keyframe_data(frame, translate):
-    time = calculate_frame_time(frame)
-    x = scale_value(translate.x)
-    y = scale_value(translate.y)
-
-    return {
-        "time": time,
-        "x": x,
-        "y": y
+    keyframe = {
+        "time": calculate_frame_time(frame)
     }
+
+    if "x" in translate:
+        keyframe["x"] = scale_value(translate["x"])
+    
+    if "y" in translate:
+        keyframe["y"] = scale_value(translate["y"])
+
+    if "shearX" in translate:
+        keyframe["shearX"] = translate["shearX"]
+
+    if "shearY" in translate:
+        keyframe["shearY"] = translate["shearY"]
+    
+    if "scaleX" in translate:
+        keyframe["scaleX"] = translate["scaleX"]
+
+    if "scaleY" in translate:
+        keyframe["scaleY"] = translate["scaleY"]
+
+    return keyframe
 
 def resolve_spine_mesh_name(object, polygon_index):
     mesh_name_base = resolve_name_base(object)
@@ -422,7 +526,6 @@ def export_spine_bones(objects):
 #region Spine Animation
 
 def export_spine_animations(rig, objects, bones):
-    scene, camera, aspect_ratio = resolve_scene_values()
     animations = create_spine_animations()
 
     for action in bpy.data.actions:
@@ -462,22 +565,33 @@ def export_spine_animations(rig, objects, bones):
     return animations
 
 def export_vertex_spine_animation_keyframe(bone, vertex, frame, object):
-    bone_x = normalize_value(bone["x"])
-    bone_y = normalize_value(bone["y"])
-    bone_position = Vector((bone_x, bone_y))
     point_2d = project_vertex_to_camera(vertex, object)
-    translate = point_2d - bone_position
+    translate = resolve_bone_translate(bone, point_2d)
     keyframe = resolve_spine_keyframe_data(frame, translate)
     return keyframe
 
 def export_empty_spine_animation_keyframe(bone, frame, object):
-    bone_x = normalize_value(bone["x"])
-    bone_y = normalize_value(bone["y"])
-    bone_position = Vector((bone_x, bone_y))
     point_2d = project_empty_to_camera(object)
-    translate = point_2d - bone_position
+    translate = resolve_bone_translate(bone, point_2d)
     keyframe = resolve_spine_keyframe_data(frame, translate)
     return keyframe
+
+def resolve_bone_translate(bone, point_2d):
+    translate = {}
+
+    if "position" in point_2d: 
+        translate["x"] = point_2d["position"].x - bone["x"] if "x" in bone else 0
+        translate["y"] = point_2d["position"].y - bone["y"] if "y" in bone else 0
+
+    if "shear" in point_2d:
+        translate["shearX"] = point_2d["shear"].x - bone["shearX"] if "shearX" in bone else 0
+        translate["shearY"] = point_2d["shear"].y - bone["shearY"] if "shearY" in bone else 0
+
+    if "scale" in point_2d:
+        translate["scaleX"] = point_2d["scale"].x - bone["scaleX"] if "scaleX" in bone else 0
+        translate["scaleY"] = point_2d["scale"].y - bone["scaleY"] if "scaleY" in bone else 0
+
+    return translate
 
 #endregion
 
