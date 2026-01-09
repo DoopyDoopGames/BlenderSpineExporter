@@ -62,6 +62,24 @@ def _pose_close_to_pred(pred, b_pose, eps_pos, eps_rot, eps_other):
         abs(pred[6] - b_pose[6]) <= eps_other
     )
 
+def angle_to_vertical(camera, world_dir: Vector, eps):
+    world_to_cam = camera.matrix_world.inverted_safe().to_3x3()
+    d_cam = world_to_cam @ world_dir
+    vx, vy = d_cam.x, d_cam.y
+
+    if (vx * vx + vy * vy) < eps:
+        return None
+
+    a = math.atan2(vx, vy)
+    a = abs(a)
+    a = min(a, math.pi - a)
+    return math.degrees(a)
+
+def calculate_orthographic_angles_to_vertical_xy(camera, eps=1e-10):
+    ax = angle_to_vertical(camera, Vector((1.0, 0.0, 0.0)), eps)
+    ay = angle_to_vertical(camera, Vector((0.0, 1.0, 0.0)), eps)
+    return ax, ay
+
 #endregion
 
 #region Export Utilities
@@ -94,6 +112,7 @@ def reset_animation(rig):
 def update_animation(rig, action):
     if rig.animation_data is None:
         rig.animation_data_create()
+
     rig.animation_data.action = action
 
 def resolve_keyframe_time(keyframe):
@@ -335,14 +354,6 @@ def resolve_triangles_from_bmesh(mesh, boundary):
 #endregion
 
 #region Projection Utilities
-
-def angle_from_vertical_deg_of_world_dir(dir_world: Vector) -> float:
-    scene, camera, aspect_ratio = resolve_scene_values()
-    cam_inv3 = camera.matrix_world.inverted().to_3x3()
-    v = cam_inv3 @ dir_world
-    dx = v.x * aspect_ratio
-    dy = v.y
-    return math.degrees(math.atan2(dx, dy))
 
 def convert_delta_to_parent_local(delta_2d, parent):
     axis_x, axis_y = calculate_parent_axes_in_camera_2d(parent)
@@ -655,11 +666,11 @@ def export_spine_bones(objects):
             if is_exportable_transforms_empty(object):
                 frame_empty_2d = project_empty_position_to_camera(object)
                 frame_bone_name = bone_name + "_frame"
-                frame_bone = resolve_spine_bone_data(frame_bone_name, bone_parent, frame_empty_2d)
-                x_angle = angle_from_vertical_deg_of_world_dir(Vector((1, 0, 0)))
-                y_angle = angle_from_vertical_deg_of_world_dir(Vector((0, 1, 0)))
-                frame_bone["shearX"] = wrap_deg(x_angle - 55)
-                frame_bone["shearY"] = wrap_deg(y_angle + 120)
+                frame_bone = resolve_spine_bone_data(frame_bone_name, bone_parent, frame_empty_2d)                
+                _, camera, _ = resolve_scene_values()
+                x_angle, y_angle = calculate_orthographic_angles_to_vertical_xy(camera)
+                frame_bone["shearX"] = wrap_deg(90 - x_angle)
+                frame_bone["shearY"] = wrap_deg(y_angle)
                 child_setup_2d = {
                     "position": Vector((0.0, 0.0)),
                     "rotation": empty_2d["rotation"],
