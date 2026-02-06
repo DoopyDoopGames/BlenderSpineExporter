@@ -400,7 +400,7 @@ def project_polygon_vertices_to_camera(object, polygon):
     return vertices_2d
 
 def project_vertex_to_camera(vertex, object):
-    parent_coordinates = object.parent.matrix_world.translation if object.parent and object.parent.type == 'EMPTY' else Vector((0, 0, 0))
+    parent_coordinates = object.parent.matrix_world.translation if object.parent and object.parent.type == 'EMPTY' and is_exportable_empty(object.parent) else Vector((0, 0, 0))
     parent_2d = project_point_to_camera(parent_coordinates)    
     coordinates = object.matrix_world @ vertex.co
     coordinates_2d = project_point_to_camera(coordinates)
@@ -487,9 +487,11 @@ def resolve_spine_bone_name(object, vertex_index):
     return f"{bone_name_base}_{bone_name_suffix}"
 
 def resolve_bone_parent(object):
-    if object.parent and object.parent.type == 'EMPTY':
-        name = resolve_name_base(object.parent)
-        return name
+    current_object = object.parent
+    while current_object is not None:
+        if current_object.type == 'EMPTY' and is_exportable_empty(current_object):
+            return resolve_name_base(current_object)
+        current_object = current_object.parent
     return "root"
 
 def create_spine_bone_array():
