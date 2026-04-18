@@ -1,0 +1,96 @@
+import bpy_extras
+from math import degrees
+from mathutils import Vector, Matrix
+from .calculation import convert_point_to_center_space
+from .spine_utilities import resolve_object, is_exportable_empty, resolve_scene_data
+
+#region Vertex Projections
+
+def project_object_vertices_to_camera(geometry):
+    evaluated_object = resolve_object(geometry)
+    mesh = evaluated_object.to_mesh()
+    vertices_2d = []
+    for vertex in mesh.vertices:
+        vertex_2d = project_vertex_to_camera(vertex, geometry)
+        vertices_2d.append(vertex_2d)
+    return vertices_2d
+
+def project_polygon_vertices_to_camera(geometry, polygon):
+    vertices_2d = []
+    for vertex_index in polygon.vertices:
+        vertex = geometry.data.vertices[vertex_index]
+        vertex_2d = project_vertex_to_camera(vertex, geometry)
+        vertices_2d.append(vertex_2d)
+    return vertices_2d
+
+def project_vertex_to_camera(vertex, geometry):
+    parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
+    parent_2d = project_point_to_camera(parent_coordinates)    
+    coordinates = geometry.matrix_world @ vertex.co
+    coordinates_2d = project_point_to_camera(coordinates)
+    return { 
+        "position": coordinates_2d - parent_2d
+    }
+
+#endregion
+
+#region Empty Projections
+
+def project_empty_to_camera(empty):
+    if (is_exportable_empty(empty)):
+        return project_empty_position_to_camera(empty)
+    return project_transforms_empty_to_camera(empty)
+
+def project_empty_position_to_camera(empty):
+    return { 
+        "position": project_empty_point_to_camera(empty)
+    }
+
+def project_transforms_empty_to_camera(empty):
+    position = project_empty_point_to_camera(empty)
+    rotation = degrees(empty.matrix_world.to_euler().z) + 90
+    return {
+        "position": position,
+        "rotation": rotation,
+    }
+
+def project_empty_point_to_camera(empty):
+    parent = empty.parent if empty.parent and empty.parent.type == 'EMPTY' else None
+    return project_world_point_to_camera(empty.matrix_world.translation, parent)
+
+def project_world_point_to_camera(world_co, parent=None):
+    point_2d = project_point_to_camera(world_co)
+    if not parent:
+        return point_2d
+    parent_co = parent.matrix_world.translation
+    parent_2d = project_point_to_camera(parent_co)
+    delta_2d = point_2d - parent_2d
+    return convert_delta_to_parent_local(delta_2d, parent)
+
+def convert_delta_to_parent_local(delta_2d, parent):
+    axis_x, axis_y = calculate_parent_axes_in_camera_2d(parent)
+    matrix = Matrix(((axis_x.x, axis_y.x), (axis_x.y, axis_y.y)))
+    if abs(matrix.determinant()) < 1e-9:
+        return delta_2d
+    local = matrix.inverted() @ Vector((delta_2d.x, delta_2d.y))
+    local_delta = Vector((local.x, local.y))
+    return local_delta
+
+def project_point_to_camera(point):
+    scene, camera, aspect_ratio = resolve_scene_data()
+    point_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, point)
+    return convert_point_to_center_space(point_2d, aspect_ratio)
+
+def calculate_parent_axes_in_camera_2d(parent):
+    parent_coordinates = parent.matrix_world.translation
+    basis = parent.matrix_world.to_3x3()
+    parent_2d = project_point_to_camera(parent_coordinates)
+    delta_x = parent_coordinates + basis.col[0]
+    delta_y = parent_coordinates + basis.col[1]
+    x = project_point_to_camera(delta_x)
+    y = project_point_to_camera(delta_y)
+    x_2d = x - parent_2d
+    y_2d = y - parent_2d
+    return x_2d, y_2d
+
+#endregion
