@@ -1,12 +1,11 @@
 bl_info = {
-    "name": "Blender to Spine Exporter Addon",
+    "name": "Blender to Spine Exporter Addon!",
     "blender": (4, 2, 0),
     "category": "Tool",
 }
 
 import bpy
 import importlib
-
 from . import spine_export
 
 importlib.reload(spine_export)

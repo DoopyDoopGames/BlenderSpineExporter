@@ -36,6 +36,9 @@ def update_animation(rig, action):
         rig.animation_data_create()
     rig.animation_data.action = action
 
+def reset_frames():
+    bpy.context.scene.frame_set(0)
+
 #endregion
 
 #region File

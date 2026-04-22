@@ -1,5 +1,9 @@
-from .spine_bone import resolve_spine_bone_name
-from .utilities import do_with_bmesh
+import importlib
+from . import spine_bone
+from . import utilities
+
+importlib.reload(spine_bone)
+importlib.reload(utilities)
 
 #region Mesh
 
@@ -12,7 +16,7 @@ def export_spine_mesh_from_mesh(geometry, bones, bones_by_name):
     return vertices, uvs, triangles, hull
 
 def resolve_boundary(geometry):
-    boundary = do_with_bmesh(geometry, resolve_boundary_from_bmesh, geometry)
+    boundary = utilities.do_with_bmesh(geometry, resolve_boundary_from_bmesh, geometry)
     return boundary
 
 def resolve_boundary_from_bmesh(mesh):
@@ -32,7 +36,7 @@ def resolve_boundary_from_bmesh(mesh):
     return boundary_vertex_indices
 
 def export_boundary_edges(geometry):
-    return do_with_bmesh(geometry, export_boundary_edges_from_bmesh)
+    return utilities.do_with_bmesh(geometry, export_boundary_edges_from_bmesh)
 
 def export_boundary_edges_from_bmesh(mesh):
     boundary_edges = []
@@ -42,7 +46,7 @@ def export_boundary_edges_from_bmesh(mesh):
     return boundary_edges
 
 def export_boundary_vertices(geometry):
-    return do_with_bmesh(geometry, export_boundary_vertices_from_bmesh)
+    return utilities.do_with_bmesh(geometry, export_boundary_vertices_from_bmesh)
 
 def export_boundary_vertices_from_bmesh(mesh):
     boundary_vertices = []
@@ -54,7 +58,7 @@ def export_boundary_vertices_from_bmesh(mesh):
 def export_spine_mesh_vertices_from_mesh(geometry, boundary, bones, bones_by_name):
     vertices = []
     for vertex_index in boundary:
-        bone_name = resolve_spine_bone_name(geometry, vertex_index)
+        bone_name = spine_bone.resolve_spine_bone_name(geometry, vertex_index)
         bone_index = bones_by_name[bone_name]
         vertices.append(1)
         vertices.append(bone_index)
@@ -64,7 +68,7 @@ def export_spine_mesh_vertices_from_mesh(geometry, boundary, bones, bones_by_nam
     return vertices
 
 def export_spine_mesh_triangles_from_mesh(geometry, boundary):
-    return do_with_bmesh(geometry, resolve_triangles_from_bmesh, boundary)
+    return utilities.do_with_bmesh(geometry, resolve_triangles_from_bmesh, boundary)
 
 def resolve_triangles_from_bmesh(mesh, boundary):
     triangles = []
@@ -118,7 +122,7 @@ def export_spine_mesh_from_polygon(geometry, polygon, bones, bones_by_name):
 def export_spine_mesh_vertices_from_polygon(geometry, polygon, bones, bones_by_name):
     vertices = []
     for vertex_index in polygon.vertices:
-        bone_name = resolve_spine_bone_name(geometry, vertex_index)
+        bone_name = spine_bone.resolve_spine_bone_name(geometry, vertex_index)
         bone_index = bones_by_name[bone_name]
         vertices.append(1)
         vertices.append(bone_index)

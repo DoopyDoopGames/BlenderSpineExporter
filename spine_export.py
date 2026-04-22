@@ -1,37 +1,45 @@
-from .spine_animation import export_spine_animations
-from .spine_bone import export_spine_bones
-from .spine_skeleton import export_spine_skeleton
-from .spine_skin import export_spine_skins
-from .spine_slot import export_spine_slots
-from .spine_utilities import resolve_exportable_objects, resolve_bones_by_name, reset_frames, resolve_rig
-from .utilities import save_file, notify_user, reset_animation
+import importlib
+from . import spine_animation
+from . import spine_bone
+from . import spine_skeleton
+from . import spine_skin
+from . import spine_slot
+from . import spine_utilities
+from . import utilities
+
+importlib.reload(spine_animation)
+importlib.reload(spine_bone)
+importlib.reload(spine_skeleton)
+importlib.reload(spine_skin)
+importlib.reload(spine_slot)
+importlib.reload(spine_utilities)
+importlib.reload(utilities)
 
 def export_pipeline(exporter, message):
-    rig = resolve_rig()
-    print(rig is not None)
+    rig = spine_utilities.resolve_rig()
     if rig is not None:
         spine = exporter(rig)
-        save_file(spine)
-        reset_animation(rig)
-        reset_frames()
-        notify_user(message)
+        utilities.save_file(spine)
+        utilities.reset_frames()
+        utilities.reset_animation(rig)
+        utilities.notify_user(message)
     return {'FINISHED'}
 
 def export_animations(rig):
-    objects = resolve_exportable_objects(rig)
-    skeleton = export_spine_skeleton()
-    bones = export_spine_bones(objects)
-    animations = export_spine_animations(rig, objects, bones)
+    objects = spine_utilities.resolve_exportable_objects(rig)
+    skeleton = spine_skeleton.export_spine_skeleton()
+    bones = spine_bone.export_spine_bones(objects)
+    animations = spine_animation.export_spine_animations(rig, objects, bones)
     return {
         "skeleton": skeleton,
         "animations": animations
     }
 
 def export_bones_and_animations(rig):
-    objects = resolve_exportable_objects(rig)
-    skeleton = export_spine_skeleton()
-    bones = export_spine_bones(objects)
-    animations = export_spine_animations(rig, objects, bones)
+    objects = spine_utilities.resolve_exportable_objects(rig)
+    skeleton = spine_skeleton.export_spine_skeleton()
+    bones = spine_bone.export_spine_bones(objects)
+    animations = spine_animation.export_spine_animations(rig, objects, bones)
     return {
         "skeleton": skeleton,
         "bones": bones,
@@ -39,13 +47,13 @@ def export_bones_and_animations(rig):
     }
 
 def export_everything(rig):
-    objects = resolve_exportable_objects(rig)
-    skeleton = export_spine_skeleton()
-    bones = export_spine_bones(objects)
-    bones_by_name = resolve_bones_by_name(bones)
-    skins = export_spine_skins(objects, bones, bones_by_name)
-    slots = export_spine_slots(skins)
-    animations = export_spine_animations(rig, objects, bones)
+    objects = spine_utilities.resolve_exportable_objects(rig)
+    skeleton = spine_skeleton.export_spine_skeleton()
+    bones = spine_bone.export_spine_bones(objects)
+    bones_by_name = spine_utilities.resolve_bones_by_name(bones)
+    skins = spine_skin.export_spine_skins(objects, bones, bones_by_name)
+    slots = spine_slot.export_spine_slots(skins)
+    animations = spine_animation.export_spine_animations(rig, objects, bones)
     return {
         "skeleton": skeleton,
         "bones": bones,

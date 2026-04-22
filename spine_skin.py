@@ -1,4 +1,7 @@
-from .spine_attachment import export_spine_attachments
+import importlib
+from . import spine_attachment
+
+importlib.reload(spine_attachment)
 
 def export_spine_skins(objects, bones, bones_by_name):
     skins = []
@@ -7,7 +10,7 @@ def export_spine_skins(objects, bones, bones_by_name):
     return skins
 
 def export_spine_skin(objects, bones, skin, bones_by_name):
-    attachments = export_spine_attachments(objects, bones, bones_by_name)
+    attachments = spine_attachment.export_spine_attachments(objects, bones, bones_by_name)
     return {
         "name": skin,
         "attachments": attachments

@@ -1,13 +1,13 @@
 import bpy
-from .calculation import round_value, interpolate_angle, angle_diff
+import importlib
+from . import calculation
+
+importlib.reload(calculation)
 
 #region Frames
 
-def reset_frames():
-    bpy.context.scene.frame_set(0)
-
 def calculate_frame_time(frame):
-    return round_value(frame / bpy.context.scene.render.fps)
+    return calculation.round_value(frame / bpy.context.scene.render.fps)
 
 #region
 
@@ -15,11 +15,11 @@ def calculate_frame_time(frame):
 
 def scale_value(value):
     scaling_factor = resolve_scale_factor()
-    return round_value(value * scaling_factor)
+    return calculation.round_value(value * scaling_factor)
 
 def normalize_value(value):
     scaling_factor = resolve_scale_factor()
-    return round_value(value / scaling_factor)
+    return calculation.round_value(value / scaling_factor)
 
 #endregion
 
@@ -56,8 +56,9 @@ def resolve_name_suffix(suffix_base, index):
 
 def resolve_name_base(geometry):
     name = geometry.name
-    name = name.replace("_bones", "")
-    name = name.replace("_single", "")
+    name = name.replace("_mesh", "")
+    name = name.replace("_meshes", "")
+    name = name.replace("_images", "")
     name = name.replace("_extra", "")
     name = name.replace("_transforms", "")
     return name
@@ -65,6 +66,11 @@ def resolve_name_base(geometry):
 def resolve_spine_mesh_name(geometry, polygon_index):
     mesh_name_base = resolve_name_base(geometry)
     mesh_name_suffix = resolve_name_suffix("mesh", polygon_index) if polygon_index is not None else "mesh"
+    return f"{mesh_name_base}_{mesh_name_suffix}"
+
+def resolve_spine_image_name(geometry, polygon_index):
+    mesh_name_base = resolve_name_base(geometry)
+    mesh_name_suffix = resolve_name_suffix("image", polygon_index) if polygon_index is not None else "image"
     return f"{mesh_name_base}_{mesh_name_suffix}"
 
 def resolve_bones_by_name(bones):
@@ -83,10 +89,13 @@ def resolve_rig():
 #region Checkers
 
 def is_exportable_single_mesh(geometry):
-    return geometry.name.endswith("_single")
+    return geometry.name.endswith("_mesh")
 
-def is_exportable_separate_mesh(geometry):
-    return geometry.name.endswith("_bones")
+def is_exportable_separate_meshes(geometry):
+    return geometry.name.endswith("_meshes")
+
+def is_exportable_separate_images(geometry):
+    return geometry.name.endswith("_images")
 
 def is_exportable_empty(geometry):
     return geometry.name.endswith("_extra")
@@ -97,7 +106,7 @@ def is_exportable_transforms_empty(geometry):
 def is_exportable_object(geometry):
     if geometry.visible_get():
         if geometry.type == 'MESH':
-            return is_exportable_separate_mesh(geometry) or is_exportable_single_mesh(geometry)
+            return is_exportable_separate_meshes(geometry) or is_exportable_single_mesh(geometry) or is_exportable_separate_images(geometry)
         if geometry.type == 'EMPTY':
             return is_exportable_empty(geometry) or is_exportable_transforms_empty(geometry)
     return False
@@ -134,7 +143,7 @@ def _pose_pred_linear(a_pose, c_pose, t):
     return (
         a_pose[0] + (c_pose[0] - a_pose[0]) * t,
         a_pose[1] + (c_pose[1] - a_pose[1]) * t,
-        interpolate_angle(a_pose[2], c_pose[2], t),
+        calculation.interpolate_angle(a_pose[2], c_pose[2], t),
         a_pose[3] + (c_pose[3] - a_pose[3]) * t,
         a_pose[4] + (c_pose[4] - a_pose[4]) * t,
         a_pose[5] + (c_pose[5] - a_pose[5]) * t,
@@ -145,7 +154,7 @@ def _pose_close_to_pred(pred, b_pose, eps_pos, eps_rot, eps_other):
     return (
         abs(pred[0] - b_pose[0]) <= eps_pos and
         abs(pred[1] - b_pose[1]) <= eps_pos and
-        angle_diff(pred[2], b_pose[2]) <= eps_rot and
+        calculation.angle_diff(pred[2], b_pose[2]) <= eps_rot and
         abs(pred[3] - b_pose[3]) <= eps_other and
         abs(pred[4] - b_pose[4]) <= eps_other and
         abs(pred[5] - b_pose[5]) <= eps_other and

@@ -1,13 +1,17 @@
 import bpy_extras
-from math import degrees
+from math import degrees, radians, atan2
 from mathutils import Vector, Matrix
-from .calculation import convert_point_to_center_space
-from .spine_utilities import resolve_object, is_exportable_empty, resolve_scene_data
+import importlib
+from . import calculation
+from . import spine_utilities
+
+importlib.reload(calculation)
+importlib.reload(spine_utilities)
 
 #region Vertex Projections
 
 def project_object_vertices_to_camera(geometry):
-    evaluated_object = resolve_object(geometry)
+    evaluated_object = spine_utilities.resolve_object(geometry)
     mesh = evaluated_object.to_mesh()
     vertices_2d = []
     for vertex in mesh.vertices:
@@ -24,7 +28,7 @@ def project_polygon_vertices_to_camera(geometry, polygon):
     return vertices_2d
 
 def project_vertex_to_camera(vertex, geometry):
-    parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
+    parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and spine_utilities.is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
     parent_2d = project_point_to_camera(parent_coordinates)    
     coordinates = geometry.matrix_world @ vertex.co
     coordinates_2d = project_point_to_camera(coordinates)
@@ -32,12 +36,58 @@ def project_vertex_to_camera(vertex, geometry):
         "position": coordinates_2d - parent_2d
     }
 
+def project_object_polygon_centers_to_camera(geometry):
+    centers_2d = []
+    for polygon in geometry.data.polygons:
+        center_2d = project_object_polygon_center_to_camera(polygon, geometry)
+        centers_2d.append(center_2d)
+    return centers_2d
+
+def project_object_polygon_center_to_camera(polygon, geometry):
+    parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and spine_utilities.is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
+    parent_2d = project_point_to_camera(parent_coordinates)    
+    corner_0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
+    corner_2 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[2]].co
+    coordinates = (corner_0 + corner_2) / 2
+    coordinates_2d = project_point_to_camera(coordinates)
+
+
+    v0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
+    v1 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[1]].co
+    v3 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[3]].co
+    p0 = project_point_to_camera(v0)
+    p1 = project_point_to_camera(v1)
+    p3 = project_point_to_camera(v3)
+
+    u = p1 - p0
+    v = p3 - p0
+
+    rest_u = v1 - v0   # local X axis
+    rest_v = v3 - v0   # local Y axis
+
+    rest_width  = rest_u.length
+    rest_height = rest_v.length
+
+    rotation = atan2(u.y, u.x)
+    angle_u = atan2(u.y, u.x)
+    angle_v = atan2(v.y, v.x)
+
+    shear = angle_v - angle_u - radians(90)
+    scale_x = u.length / rest_width
+    scale_y = v.length / rest_height
+
+    return { 
+        "position": coordinates_2d - parent_2d,
+        "rotation": rotation,
+        "shear": Vector((shear, 0, 0)),
+        "scale": Vector((scale_x, scale_y, 0))
+    }
 #endregion
 
 #region Empty Projections
 
 def project_empty_to_camera(empty):
-    if (is_exportable_empty(empty)):
+    if (spine_utilities.is_exportable_empty(empty)):
         return project_empty_position_to_camera(empty)
     return project_transforms_empty_to_camera(empty)
 
@@ -77,9 +127,9 @@ def convert_delta_to_parent_local(delta_2d, parent):
     return local_delta
 
 def project_point_to_camera(point):
-    scene, camera, aspect_ratio = resolve_scene_data()
+    scene, camera, aspect_ratio = spine_utilities.resolve_scene_data()
     point_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, point)
-    return convert_point_to_center_space(point_2d, aspect_ratio)
+    return calculation.convert_point_to_center_space(point_2d, aspect_ratio)
 
 def calculate_parent_axes_in_camera_2d(parent):
     parent_coordinates = parent.matrix_world.translation
