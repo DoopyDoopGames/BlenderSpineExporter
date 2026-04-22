@@ -1,6 +1,7 @@
 demo/*.json
 demo/*.spine
 demo/*.blend1
+demo/*.png
 demo/images
 
 # Byte-compiled / optimized / DLL files
