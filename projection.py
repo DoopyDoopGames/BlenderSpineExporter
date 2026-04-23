@@ -1,5 +1,6 @@
+import bpy
 import bpy_extras
-from math import degrees, radians, atan2
+from math import degrees, radians, atan2, sqrt, pi, cos
 from mathutils import Vector, Matrix
 import importlib
 from . import calculation
@@ -43,6 +44,19 @@ def project_object_polygon_centers_to_camera(geometry):
         centers_2d.append(center_2d)
     return centers_2d
 
+
+
+
+
+
+def project_to_2d(world_coords):
+    scene = bpy.context.scene
+    camera = scene.camera
+
+    local_coords = camera.matrix_world.inverted() @ world_coords
+    return Vector((local_coords.x, local_coords.y))
+
+
 def project_object_polygon_center_to_camera(polygon, geometry):
     parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and spine_utilities.is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
     parent_2d = project_point_to_camera(parent_coordinates)    
@@ -51,38 +65,40 @@ def project_object_polygon_center_to_camera(polygon, geometry):
     coordinates = (corner_0 + corner_2) / 2
     coordinates_2d = project_point_to_camera(coordinates)
 
+    p0_3d = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co # Origin
+    p1_3d = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[1]].co # X-axis end
+    p3_3d = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[3]].co # Y-axis end
 
-    v0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
-    v1 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[1]].co
-    v3 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[3]].co
-    p0 = project_point_to_camera(v0)
-    p1 = project_point_to_camera(v1)
-    p3 = project_point_to_camera(v3)
+    p0 = project_to_2d(p0_3d)
+    p1 = project_to_2d(p1_3d)
+    p3 = project_to_2d(p3_3d)
 
-    u = p1 - p0
-    v = p3 - p0
+    v_x = p1 - p0
+    v_y = p3 - p0
 
-    rest_u = v1 - v0   # local X axis
-    rest_v = v3 - v0   # local Y axis
+    rot_rad = atan2(v_x.y, v_x.x)
+    rotation = degrees(rot_rad)
+    scale_y = v_x.length
+    
+    angle_y = atan2(v_y.y, v_y.x)
+    
+    shear_rad = angle_y - rot_rad - (pi / 2)
+    shear_y = degrees(shear_rad)
+    scale_x = v_y.length * cos(shear_rad)
 
-    rest_width  = rest_u.length
-    rest_height = rest_v.length
-
-    rotation = atan2(u.y, u.x)
-    angle_u = atan2(u.y, u.x)
-    angle_v = atan2(v.y, v.x)
-
-    shear = angle_v - angle_u - radians(90)
-    scale_x = u.length / rest_width
-    scale_y = v.length / rest_height
-
-    return { 
+    return {
         "position": coordinates_2d - parent_2d,
         "rotation": rotation,
-        "shear": Vector((shear, 0, 0)),
-        "scale": Vector((scale_x, scale_y, 0))
+        "scale": Vector((scale_x, scale_y, 0)),
+        "shear": Vector((0, shear_y, 0))
     }
+
 #endregion
+
+
+
+
+
 
 #region Empty Projections
 

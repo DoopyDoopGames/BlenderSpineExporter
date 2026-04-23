@@ -1,5 +1,5 @@
 bl_info = {
-    "name": "Blender to Spine Exporter Addon!",
+    "name": "Blender to Spine Exporter Addon",
     "blender": (4, 2, 0),
     "category": "Tool",
 }
