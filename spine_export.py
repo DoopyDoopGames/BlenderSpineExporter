@@ -51,9 +51,11 @@ def export_everything(rig):
     skeleton = spine_skeleton.export_spine_skeleton()
     bones = spine_bone.export_spine_bones(objects)
     bones_by_name = spine_utilities.resolve_bones_by_name(bones)
+    draw_order = spine_utilities.calculate_draw_order(objects)
     skins = spine_skin.export_spine_skins(objects, bones, bones_by_name)
-    slots = spine_slot.export_spine_slots(skins)
-    animations = spine_animation.export_spine_animations(rig, objects, bones)
+    slots_by_bone = spine_utilities.resolve_slots_by_bone(skins)
+    slots = spine_slot.export_spine_slots(draw_order, slots_by_bone)
+    animations = spine_animation.export_spine_animations(rig, objects, bones, draw_order, slots_by_bone)
     return {
         "skeleton": skeleton,
         "bones": bones,

@@ -1,8 +1,12 @@
 import bpy
 import importlib
 from . import calculation
+from . import spine_bone
+from . import utilities
 
 importlib.reload(calculation)
+importlib.reload(spine_bone)
+importlib.reload(utilities)
 
 #region Frames
 
@@ -76,6 +80,16 @@ def resolve_spine_image_name(geometry, polygon_index):
 def resolve_bones_by_name(bones):
     return { bone["name"]: bone_index for bone_index, bone in enumerate(bones) }
 
+def resolve_slots_by_bone(skins):
+    attachments = skins[0]["attachments"]
+    bone_to_slot = {}
+    for slot_name, attachment_map in attachments.items():
+        for _, data in attachment_map.items():
+            bone_name = data.get("bone_name")
+            if bone_name:
+                bone_to_slot[bone_name] = slot_name
+    return bone_to_slot
+
 def resolve_rig():
     if is_rig_selected():
         return bpy.context.object
@@ -125,19 +139,20 @@ def resolve_keyframe_time(keyframe):
     return float(keyframe["translate"]["time"])
 
 def resolve_keyframe_pose(keyframe):
-    translate = keyframe.get("translate", {})
-    rotate = keyframe.get("rotate", {})
-    shear = keyframe.get("shear", {})
-    scale = keyframe.get("scale", {})
-    return (
-        float(translate.get("x", 0.0)),
-        float(translate.get("y", 0.0)),
-        float(rotate.get("value", 0.0)),
-        float(shear.get("x", 0.0)),
-        float(shear.get("y", 0.0)),
-        float(scale.get("x", 0.0)),
-        float(scale.get("y", 0.0)),
-    )
+    if keyframe is not None:
+        translate = keyframe.get("translate", {})
+        rotate = keyframe.get("rotate", {})
+        shear = keyframe.get("shear", {})
+        scale = keyframe.get("scale", {})
+        return (
+            float(translate.get("x", 0.0)),
+            float(translate.get("y", 0.0)),
+            float(rotate.get("value", 0.0)),
+            float(shear.get("x", 0.0)),
+            float(shear.get("y", 0.0)),
+            float(scale.get("x", 0.0)),
+            float(scale.get("y", 0.0)),
+        )
 
 def _pose_pred_linear(a_pose, c_pose, t):
     return (
@@ -216,5 +231,36 @@ def find_spine_bone_by_name(bones, name):
         if bone["name"] == name:
             return bone
     return None
+
+#endregion
+
+#region Draw Order
+
+def calculate_draw_order(geometries):
+    _, camera, _ = resolve_scene_data()
+    depth_map = []
+    for geometry in geometries:
+        if geometry.type == 'MESH':
+            if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
+                for polygon in geometry.data.polygons:
+                    bone_name = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
+                    depth = utilities.get_polygon_depth(geometry, polygon, camera)
+                    depth_map.append((bone_name, depth))
+    depth_map.sort(key=lambda x: (x[1], x[0]))
+    return [item[0] for item in depth_map]
+
+def calculate_spine_offsets(setup_order, current_order, slots_by_bone, last_offsets):
+    if setup_order == current_order:
+        return None
+    offsets = []
+    for current_index, bone_name in enumerate(current_order):
+        setup_index = setup_order.index(bone_name)
+        diff = current_index - setup_index
+        if diff > 0:
+            offsets.append({
+                "slot": slots_by_bone[bone_name],
+                "offset": diff
+            })            
+    return offsets if offsets and offsets != last_offsets else None
 
 #endregion

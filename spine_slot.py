@@ -1,11 +1,10 @@
-def export_spine_slots(skins):
+def export_spine_slots(draw_order, slots_by_bone):
     slots = []
-    attachments = skins[0]["attachments"]
-    for _, (attachment_name, attachment) in enumerate(attachments.items()):
-        _, attachment_data = next(iter(attachment.items()))
-        bone_name = attachment_data["bone_name"]
-        slot = build_spine_slot_data(attachment_name, bone_name)
-        slots.append(slot)
+    for bone_name in draw_order:
+        slot_name = slots_by_bone.get(bone_name)
+        if slot_name:
+            slot = build_spine_slot_data(slot_name, bone_name)
+            slots.append(slot)
     return slots
 
 def build_spine_slot_data(name, bone_name):

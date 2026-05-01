@@ -56,3 +56,14 @@ def notify_user(message):
     print(f"{message} to: {output_filepath}")
 
 #endregion
+
+#region Blender
+
+def get_polygon_depth(geometry, polygon, camera):
+    vertex_0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
+    vertex_2 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[2]].co
+    center_world = (vertex_0 + vertex_2) / 2
+    camera_space_position = camera.matrix_world.inverted() @ center_world
+    return camera_space_position.z
+
+#endregion
