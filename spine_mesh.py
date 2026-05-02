@@ -120,59 +120,28 @@ def export_spine_mesh_from_polygon(geometry, polygon, bones, bones_by_name):
     return vertices, uvs, triangles, hull
 
 def export_spine_mesh_vertices_from_polygon(geometry, polygon, bones, bones_by_name):
-    # vertices = []
-    # for vertex_index in polygon.vertices:
-    #     bone_name = spine_bone.resolve_spine_bone_name(geometry, vertex_index)
-    #     bone_index = bones_by_name[bone_name]
-    #     vertices.append(1)
-    #     vertices.append(bone_index)
-    #     vertices.append(0)
-    #     vertices.append(0)
-    #     vertices.append(1)
-    # return vertices
-
-    mesh = geometry.data
-    # 1. Get the 4 vertex indices and their local coordinates
-    # We stay in local space to avoid 'world rotation' confusion
-    indices = list(polygon.vertices)
-    coords = [mesh.vertices[i].co for i in indices]
-
-    # 2. Find the "Bottom-Left" corner index within the existing loop
-    # We use (x + y) as a heuristic: the lowest value is the bottom-left-most
-    min_val = float('inf')
-    bl_loop_idx = 0
-    for i, co in enumerate(coords):
-        # Weighting x and y equally to find the 'lowest-leftest' corner
-        val = co.x + co.y 
-        if val < min_val:
-            min_val = val
-            bl_loop_idx = i
-
-    # Shift the indices list so the Bottom-Left vertex is at index 0
-    # e.g., [2, 3, 0, 1] -> [0, 1, 2, 3]
-    indices = indices[bl_loop_idx:] + indices[:bl_loop_idx]
-    coords = coords[bl_loop_idx:] + coords[:bl_loop_idx]
-
-    # 3. Determine Winding Order (Shoelace Formula)
-    # This tells us if the quad goes CCW or CW
+    vertex_indices = list(polygon.vertices)
+    vertices_coordinates = [geometry.data.vertices[vertex_index].co for vertex_index in vertex_indices]
+    min_value = float('inf')
+    bottom_left_loop_index = 0
+    for vertex_index, vertex_coordinates in enumerate(vertices_coordinates):
+        value = vertex_coordinates.x + vertex_coordinates.y 
+        if value < min_value:
+            min_value = value
+            bottom_left_loop_index = vertex_index
+    vertex_indices = vertex_indices[bottom_left_loop_index:] + vertex_indices[:bottom_left_loop_index]
+    vertices_coordinates = vertices_coordinates[bottom_left_loop_index:] + vertices_coordinates[:bottom_left_loop_index]
     area = 0
-    for i in range(4):
-        v1 = coords[i]
-        v2 = coords[(i + 1) % 4]
-        area += (v2.x - v1.x) * (v2.y + v1.y)
-    
-    # If area > 0, it's Clockwise. Spine expects CCW for [BL, TL, TR, BR].
-    # If it's CW, we flip the remaining 3 vertices to make it CCW.
+    for vertex_index in range(4):
+        vertex_1 = vertices_coordinates[vertex_index]
+        vertex_2 = vertices_coordinates[(vertex_index + 1) % 4]
+        area += (vertex_2.x - vertex_1.x) * (vertex_2.y + vertex_1.y)
     if area > 0:
-        # Keep BL at index 0, but reverse the rest: [BL, BR, TR, TL] -> [BL, TL, TR, BR]
-        indices = [indices[0], indices[3], indices[2], indices[1]]
-
-    # 4. Map to Spine format
+        vertex_indices = [vertex_indices[0], vertex_indices[3], vertex_indices[2], vertex_indices[1]]
     vertices = []
-    for vertex_index in indices:
-        bone_name = spine_bone.resolve_spine_bone_name(mesh, vertex_index)
+    for vertex_index in vertex_indices:
+        bone_name = spine_bone.resolve_spine_bone_name(geometry, vertex_index)
         bone_index = bones_by_name[bone_name]
-        # [num_bones, bone_index, bind_x, bind_y, weight]
         vertices.extend([1, bone_index, 0, 0, 1])
     return vertices
 
