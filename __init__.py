@@ -14,7 +14,7 @@ importlib.reload(spine_export)
 
 class BlenderToSpineExporter(bpy.types.Operator):
     bl_idname = "object.blender_to_spine_exporter"
-    bl_label = "Export Bones, Meshes and Animations"
+    bl_label = "Export Everything"
     def execute(self, context):
         return spine_export.export_pipeline(spine_export.export_everything, "Everything was exported")
 

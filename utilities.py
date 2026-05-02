@@ -75,4 +75,7 @@ def get_polygon_depth(geometry, polygon, camera):
     camera_space_position = camera.matrix_world.inverted() @ center_world
     return camera_space_position.z
 
+def is_perspective_camera(camera):
+    return camera.data.type == 'PERSP'
+
 #endregion

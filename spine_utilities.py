@@ -107,9 +107,15 @@ def is_exportable_single_mesh(geometry):
 
 def is_exportable_separate_meshes(geometry):
     return geometry.name.endswith("_meshes")
+    # if geometry.name.endswith("_meshes"):
+    #     return True
+    # _, camera, _ = resolve_scene_data()
+    # return utilities.is_perspective_camera(camera) and geometry.name.endswith("_images")
 
 def is_exportable_separate_images(geometry):
     return geometry.name.endswith("_images")
+    # _, camera, _ = resolve_scene_data()
+    # return not utilities.is_perspective_camera(camera) and geometry.name.endswith("_images")
 
 def is_exportable_empty(geometry):
     return geometry.name.endswith("_extra")

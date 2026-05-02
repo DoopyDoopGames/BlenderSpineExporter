@@ -1,4 +1,3 @@
-from mathutils import Vector
 import importlib
 from . import calculation
 from . import projection
