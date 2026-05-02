@@ -132,7 +132,7 @@ def export_spine_mesh_vertices_from_polygon(geometry, polygon, bones, bones_by_n
     return vertices
 
 def export_spine_mesh_uvs_from_polygon():
-    return [ 1, 1, 0, 1, 0, 0, 1, 0 ]
+    return [0, 1, 1, 1, 1, 0, 0, 0]
 
 def export_spine_mesh_triangles_from_polygon():
     return [ 1, 2, 3, 1, 3, 0 ]

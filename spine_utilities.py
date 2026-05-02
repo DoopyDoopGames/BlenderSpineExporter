@@ -60,8 +60,8 @@ def resolve_name_suffix(suffix_base, index):
 
 def resolve_name_base(geometry):
     name = geometry.name
-    name = name.replace("_mesh", "")
     name = name.replace("_meshes", "")
+    name = name.replace("_mesh", "")
     name = name.replace("_images", "")
     name = name.replace("_extra", "")
     name = name.replace("_transforms", "")
@@ -80,15 +80,15 @@ def resolve_spine_image_name(geometry, polygon_index):
 def resolve_bones_by_name(bones):
     return { bone["name"]: bone_index for bone_index, bone in enumerate(bones) }
 
-def resolve_slots_by_bone(skins):
+def resolve_slots_by_attachment_points(skins):
     attachments = skins[0]["attachments"]
-    bone_to_slot = {}
-    for slot_name, attachment_map in attachments.items():
-        for _, data in attachment_map.items():
-            bone_name = data.get("bone_name")
-            if bone_name:
-                bone_to_slot[bone_name] = slot_name
-    return bone_to_slot
+    slots_by_attachment_points = {}
+    for slot_name, attachment in attachments.items():
+        for _, attachment_data in attachment.items():
+            attachment_point = attachment_data.get("attachment_point")
+            if attachment_point:
+                slots_by_attachment_points[attachment_point] = slot_name
+    return slots_by_attachment_points
 
 def resolve_rig():
     if is_rig_selected():
@@ -243,10 +243,14 @@ def calculate_draw_order(geometries):
         if geometry.type == 'MESH':
             if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
                 for polygon in geometry.data.polygons:
-                    bone_name = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
+                    attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
                     depth = utilities.get_polygon_depth(geometry, polygon, camera)
-                    depth_map.append((bone_name, depth))
-    depth_map.sort(key=lambda x: (x[1], x[0]))
+                    depth_map.append((attachment_point, depth))
+            if is_exportable_single_mesh(geometry):
+                attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
+                depth = utilities.get_geometry_depth(geometry, camera)
+                depth_map.append((attachment_point, depth))
+    depth_map.sort(key=lambda depth: (depth[1], depth[0]))
     return [item[0] for item in depth_map]
 
 def calculate_spine_offsets(setup_order, current_order, slots_by_bone, last_offsets):

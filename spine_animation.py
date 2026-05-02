@@ -11,7 +11,7 @@ importlib.reload(spine_bone)
 importlib.reload(spine_utilities)
 importlib.reload(utilities)
 
-def export_spine_animations(rig, geometries, bones, draw_order, slots_by_bone):
+def export_spine_animations(rig, geometries, bones, initial_draw_order, slots_by_attachment_point):
     animations = build_spine_animations()
     scene = bpy.context.scene
     for action in bpy.data.actions:
@@ -28,8 +28,8 @@ def export_spine_animations(rig, geometries, bones, draw_order, slots_by_bone):
         last_offsets = None
         for frame in frames:
             scene.frame_set(frame)
-            current_order = spine_utilities.calculate_draw_order(geometries)
-            offsets = spine_utilities.calculate_spine_offsets(draw_order, current_order, slots_by_bone, last_offsets)
+            current_draw_order = spine_utilities.calculate_draw_order(geometries)
+            offsets = spine_utilities.calculate_spine_offsets(initial_draw_order, current_draw_order, slots_by_attachment_point, last_offsets)
             if offsets:
                 draw_order_keyframes.append({
                     "time": spine_utilities.calculate_frame_time(frame),
@@ -179,7 +179,7 @@ def export_transform_empty_frame_animation_keyframe(frame_bone, frame, geometry)
 def export_transform_empty_animation_keyframe(child_bone, frame, geometry):
     rotation = math.degrees(geometry.matrix_world.to_euler().z)
     transformation = {
-        "rotation": rotation - child_bone.get("rotation", 0.0) + 90
+        "rotation": rotation - child_bone.get("rotation", 0.0)
     }
     keyframe = resolve_spine_keyframe_data(frame, transformation)
     return keyframe

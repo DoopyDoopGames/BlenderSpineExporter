@@ -18,13 +18,17 @@ def export_spine_bones(geometries):
                 for vertex_index, vertex_2d in enumerate(vertices_2d):
                     bone_name = resolve_spine_bone_name(geometry, vertex_index)
                     frame_bone_name = bone_name + "_frame"
-                    frame_vertex_2d = {
+                    frame_bone_transforms = {
                         "position": vertex_2d["position"],
                     }
-                    frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_vertex_2d)
+                    frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_bone_transforms)
                     bones.append(frame_bone)
-                    vertex_2d["position"] = Vector((0.0, 0.0))
-                    bone = build_spine_bone_data(bone_name, frame_bone_name, vertex_2d)
+                    bone_transforms = {
+                        "rotation": vertex_2d["rotation"],
+                        "scale": vertex_2d["scale"],
+                        "shear": vertex_2d["shear"],
+                    }
+                    bone = build_spine_bone_data(bone_name, frame_bone_name, bone_transforms)
                     bones.append(bone)
             else:
                 vertices_2d = projection.project_object_vertices_to_camera(geometry)
@@ -38,21 +42,22 @@ def export_spine_bones(geometries):
             bone_name = spine_utilities.resolve_name_base(geometry)
             bone_parent = resolve_bone_parent(geometry)
             if spine_utilities.is_exportable_transforms_empty(geometry):
-                frame_empty_2d = projection.project_empty_position_to_camera(geometry)
                 frame_bone_name = bone_name + "_frame"
-                frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_empty_2d)                
-                _, camera, _ = spine_utilities.resolve_scene_data()
-                x_angle, y_angle = calculation.calculate_orthographic_angles_from_camera_vertical(camera)
-                frame_bone["shearX"] = calculation.wrap_angle(90 - x_angle)
-                frame_bone["shearY"] = calculation.wrap_angle(y_angle)
-                bones.append(frame_bone)
-                transforms_empty_2d = {
-                    "position": Vector((0.0, 0.0)),
-                    "rotation": empty_2d["rotation"],
-                    "scale": Vector((1.0, 1.0)),
-                    "shear": Vector((0.0, 0.0)),
+                frame_bone_transforms = {
+                    "position": empty_2d["position"]
                 }
-                bone = build_spine_bone_data(bone_name, frame_bone_name, transforms_empty_2d)
+                frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_bone_transforms)
+                bones.append(frame_bone)
+                axes_bone_name = bone_name + "_axes"
+                axes_bone_transforms = {
+                    "shear": empty_2d["shear"],
+                }
+                axes_bone = build_spine_bone_data(axes_bone_name, frame_bone_name, axes_bone_transforms)
+                bones.append(axes_bone)
+                bone_transforms = {
+                    "rotation": empty_2d["rotation"],
+                }
+                bone = build_spine_bone_data(bone_name, axes_bone_name, bone_transforms)
                 bones.append(bone)
             else:
                 bone = build_spine_bone_data(bone_name, bone_parent, empty_2d)
@@ -76,9 +81,9 @@ def resolve_bone_transformation(bone, point_2d):
         transformation["rotation"] = point_2d["rotation"] - bone.get("rotation", 0.0)
     return transformation
 
-def resolve_spine_bone_name(geometry, vertex_index):
+def resolve_spine_bone_name(geometry, bone_index):
     bone_name_base = spine_utilities.resolve_name_base(geometry)
-    bone_name_suffix = spine_utilities.resolve_name_suffix("bone", vertex_index)
+    bone_name_suffix = spine_utilities.resolve_name_suffix("bone", bone_index)
     return f"{bone_name_base}_{bone_name_suffix}"
 
 def resolve_bone_parent(geometry):

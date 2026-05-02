@@ -2,6 +2,7 @@ import bmesh
 import bpy
 import json
 import os
+import sys
 
 #region Mesh
 
@@ -58,6 +59,14 @@ def notify_user(message):
 #endregion
 
 #region Blender
+
+def get_geometry_depth(geometry, camera):
+    min_depth = sys.float_info.max
+    for polygon in geometry.data.polygons:
+        depth = get_polygon_depth(geometry, polygon, camera)
+        if depth < min_depth:
+            min_depth = depth
+    return min_depth
 
 def get_polygon_depth(geometry, polygon, camera):
     vertex_0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
