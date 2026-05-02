@@ -62,17 +62,14 @@ def project_object_polygon_center_to_camera(polygon, geometry):
     rotation_radians = atan2(x_axis_vector.y, x_axis_vector.x)
     y_angle_radians = atan2(y_axis_vector.y, y_axis_vector.x)
     shear_y = degrees(y_angle_radians - rotation_radians - (pi / 2))
-    center = (origin_vertex + diagonal_vertex) / 2
-    parent = geometry.parent if geometry.parent and geometry.parent.type != 'EMPTY' else None
-    position = project_world_point_to_camera(center, parent)
-    rotation = degrees(rotation_radians)
-    scale = Vector((scale_x, scale_y, 1.0))
-    shear = Vector((0, shear_y, 0))
+    center_2d = project_point_to_camera((origin_vertex + diagonal_vertex) / 2)
+    parent_coordinates = geometry.parent.matrix_world.translation if (geometry.parent and geometry.parent.type == 'EMPTY') else Vector((0,0,0))
+    parent_2d = project_point_to_camera(parent_coordinates)
     return {
-        "position": position,
-        "rotation": rotation,
-        "scale": scale,
-        "shear": shear
+        "position": center_2d - parent_2d,
+        "rotation": degrees(rotation_radians),
+        "scale": Vector((scale_x, scale_y, 1.0)),
+        "shear": Vector((0, shear_y, 0))
     }
 
 #endregion
