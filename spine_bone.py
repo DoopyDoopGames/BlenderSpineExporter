@@ -22,14 +22,15 @@ def export_spine_bones(geometries):
                     }
                     frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_bone_transforms)
                     bones.append(frame_bone)
+                    setup_scale = calculation.clamp_setup_scale(vertex_2d["scale"])
                     bone_transforms = {
                         "rotation": vertex_2d["rotation"],
-                        "scale": vertex_2d["scale"],
+                        "scale": setup_scale,
                         "shear": vertex_2d["shear"],
                     }
                     bone = build_spine_bone_data(bone_name, frame_bone_name, bone_transforms)
                     bones.append(bone)
-            else:
+            elif not spine_utilities.uses_deform(geometry):
                 vertices_2d = projection.project_object_vertices_to_camera(geometry)
                 bone_parent = resolve_bone_parent(geometry)
                 for vertex_index, vertex_2d in enumerate(vertices_2d):
@@ -48,8 +49,12 @@ def export_spine_bones(geometries):
                 frame_bone = build_spine_bone_data(frame_bone_name, bone_parent, frame_bone_transforms)
                 bones.append(frame_bone)
                 axes_bone_name = bone_name + "_axes"
+                axes = empty_2d["axes"]
+                axes_setup_scale = calculation.clamp_setup_scale(axes["scale"])
                 axes_bone_transforms = {
-                    "shear": empty_2d["shear"],
+                    "rotation": axes["rotation"],
+                    "scale": axes_setup_scale,
+                    "shear": axes["shear"],
                 }
                 axes_bone = build_spine_bone_data(axes_bone_name, frame_bone_name, axes_bone_transforms)
                 bones.append(axes_bone)
@@ -86,12 +91,8 @@ def resolve_spine_bone_name(geometry, bone_index):
     return f"{bone_name_base}_{bone_name_suffix}"
 
 def resolve_bone_parent(geometry):
-    current_object = geometry.parent
-    while current_object is not None:
-        if current_object.type == 'EMPTY' and spine_utilities.is_exportable_empty(current_object):
-            return spine_utilities.resolve_name_base(current_object)
-        current_object = current_object.parent
-    return "root"
+    ancestor = spine_utilities.resolve_exportable_empty_ancestor(geometry)
+    return spine_utilities.resolve_name_base(ancestor) if ancestor is not None else "root"
 
 def build_spine_bone_array():
     bones = []

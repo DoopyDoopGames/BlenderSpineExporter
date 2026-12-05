@@ -1,12 +1,34 @@
 import bpy_extras
-from math import degrees, atan2, pi
-from mathutils import Vector, Matrix
+from math import radians
+from mathutils import Matrix, Vector
 import importlib
 from . import calculation
 from . import spine_utilities
 
 importlib.reload(calculation)
 importlib.reload(spine_utilities)
+
+#region Constants
+
+WORLD_ORIGIN = Vector((0.0, 0.0, 0.0))
+
+PROJECTION_DERIVATIVE_STEP = 0.01
+
+#endregion
+
+#region Reference Points
+
+def resolve_reference_point(geometry):
+    ancestor = spine_utilities.resolve_exportable_empty_ancestor(geometry)
+    return ancestor.matrix_world.translation if ancestor is not None else WORLD_ORIGIN
+
+def project_point_relative_to_reference(point, geometry):
+    reference_point = resolve_reference_point(geometry)
+    reference_2d = project_point_to_camera(reference_point)
+    point_2d = project_point_to_camera(point)
+    return point_2d - reference_2d
+
+#endregion
 
 #region Vertex Projections
 
@@ -17,23 +39,14 @@ def project_object_vertices_to_camera(geometry):
     for vertex in mesh.vertices:
         vertex_2d = project_vertex_to_camera(vertex, geometry)
         vertices_2d.append(vertex_2d)
-    return vertices_2d
-
-def project_polygon_vertices_to_camera(geometry, polygon):
-    vertices_2d = []
-    for vertex_index in polygon.vertices:
-        vertex = geometry.data.vertices[vertex_index]
-        vertex_2d = project_vertex_to_camera(vertex, geometry)
-        vertices_2d.append(vertex_2d)
+    evaluated_object.to_mesh_clear()
     return vertices_2d
 
 def project_vertex_to_camera(vertex, geometry):
-    parent_coordinates = geometry.parent.matrix_world.translation if geometry.parent and geometry.parent.type == 'EMPTY' and spine_utilities.is_exportable_empty(geometry.parent) else Vector((0, 0, 0))
-    parent_2d = project_point_to_camera(parent_coordinates)    
     coordinates = geometry.matrix_world @ vertex.co
-    coordinates_2d = project_point_to_camera(coordinates)
-    return { 
-        "position": coordinates_2d - parent_2d
+    position = project_point_relative_to_reference(coordinates, geometry)
+    return {
+        "position": position
     }
 
 def project_object_polygon_centers_to_camera(geometry):
@@ -43,7 +56,7 @@ def project_object_polygon_centers_to_camera(geometry):
         centers_2d.append(center_2d)
     return centers_2d
 
-def project_object_polygon_center_to_camera(polygon, geometry):    
+def project_object_polygon_center_to_camera(polygon, geometry):
     origin_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
     diagonal_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[2]].co
     x_axis_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[1]].co
@@ -53,24 +66,39 @@ def project_object_polygon_center_to_camera(polygon, geometry):
     y_axis_point = project_point_to_camera(y_axis_vertex)
     x_axis_vector = x_axis_point - origin_point
     y_axis_vector = y_axis_point - origin_point
-    current_x_axis_edge_length = x_axis_vector.length
-    current_y_axis_edge_length = y_axis_vector.length
     base_x_axis_edge_length = (x_axis_vertex - origin_vertex).length
     base_y_axis_edge_length = (y_axis_vertex - origin_vertex).length
-    scale_x = current_x_axis_edge_length / base_x_axis_edge_length if base_x_axis_edge_length > 0 else 0
-    scale_y = current_y_axis_edge_length / base_y_axis_edge_length if base_y_axis_edge_length > 0 else 0
-    rotation_radians = atan2(x_axis_vector.y, x_axis_vector.x)
-    y_angle_radians = atan2(y_axis_vector.y, y_axis_vector.x)
-    shear_y = degrees(y_angle_radians - rotation_radians - (pi / 2))
-    center_2d = project_point_to_camera((origin_vertex + diagonal_vertex) / 2)
-    parent_coordinates = geometry.parent.matrix_world.translation if (geometry.parent and geometry.parent.type == 'EMPTY') else Vector((0,0,0))
-    parent_2d = project_point_to_camera(parent_coordinates)
+    x_axis_per_world_unit = x_axis_vector / base_x_axis_edge_length if base_x_axis_edge_length > 0 else x_axis_vector * 0
+    y_axis_per_world_unit = y_axis_vector / base_y_axis_edge_length if base_y_axis_edge_length > 0 else y_axis_vector * 0
+    basis = calculation.decompose_basis_2d(x_axis_per_world_unit, y_axis_per_world_unit)
+    center_point = (origin_vertex + diagonal_vertex) / 2
+    position = project_point_relative_to_reference(center_point, geometry)
     return {
-        "position": center_2d - parent_2d,
-        "rotation": degrees(rotation_radians),
-        "scale": Vector((scale_x, scale_y, 1.0)),
-        "shear": Vector((0, shear_y, 0))
+        "position": position,
+        "rotation": basis["rotation"],
+        "scale": basis["scale"],
+        "shear": basis["shear"]
     }
+
+#endregion
+
+#region Facing
+
+def calculate_projected_polygon_area(polygon, geometry):
+    points_2d = []
+    for vertex_index in polygon.vertices:
+        world_point = geometry.matrix_world @ geometry.data.vertices[vertex_index].co
+        point_2d = project_point_to_camera(world_point)
+        points_2d.append(point_2d)
+    doubled_area = 0.0
+    for index, point_2d in enumerate(points_2d):
+        next_point_2d = points_2d[(index + 1) % len(points_2d)]
+        doubled_area += point_2d.x * next_point_2d.y - next_point_2d.x * point_2d.y
+    return doubled_area / 2
+
+def is_polygon_facing_camera(polygon, geometry):
+    projected_area = calculate_projected_polygon_area(polygon, geometry)
+    return projected_area > 0
 
 #endregion
 
@@ -83,57 +111,49 @@ def project_empty_to_camera(empty):
 
 def project_empty_position_to_camera(empty):
     position = project_empty_point_to_camera(empty)
-    return { 
+    return {
         "position": position
     }
 
+def resolve_plane_matrix(empty):
+    _, world_rotation, _ = empty.matrix_world.decompose()
+    twist_degrees = calculation.calculate_twist_about_local_z(world_rotation)
+    untwist = Matrix.Rotation(radians(-twist_degrees), 4, 'Z')
+    plane_matrix = empty.matrix_world @ untwist
+    return plane_matrix, twist_degrees
+
+def project_direction_to_camera(origin, direction):
+    offset = direction * PROJECTION_DERIVATIVE_STEP
+    forward_point = origin + offset
+    backward_point = origin - offset
+    forward_2d = project_point_to_camera(forward_point)
+    backward_2d = project_point_to_camera(backward_point)
+    return (forward_2d - backward_2d) / (2 * PROJECTION_DERIVATIVE_STEP)
+
+def project_plane_axes_to_camera(plane_matrix):
+    origin = plane_matrix.translation
+    x_axis_direction = plane_matrix.col[0].to_3d()
+    y_axis_direction = plane_matrix.col[1].to_3d()
+    x_axis_2d = project_direction_to_camera(origin, x_axis_direction)
+    y_axis_2d = project_direction_to_camera(origin, y_axis_direction)
+    return calculation.decompose_basis_2d(x_axis_2d, y_axis_2d)
+
 def project_transforms_empty_to_camera(empty):
-    _, camera, _ = spine_utilities.resolve_scene_data()
     position = project_empty_point_to_camera(empty)
-    rotation = degrees(empty.matrix_world.to_euler().z)
-    x_angle, y_angle = calculation.calculate_orthographic_angles_from_camera_vertical(camera)
-    shear_x = calculation.wrap_angle(90 - x_angle)
-    shear_y = calculation.wrap_angle(y_angle)
-    shear = Vector((shear_x, shear_y))
+    plane_matrix, twist_degrees = resolve_plane_matrix(empty)
+    axes = project_plane_axes_to_camera(plane_matrix)
     return {
         "position": position,
-        "rotation": rotation,
-        "shear": shear
+        "axes": axes,
+        "rotation": twist_degrees
     }
 
 def project_empty_point_to_camera(empty):
-    parent = empty.parent if empty.parent and empty.parent.type == 'EMPTY' else None
-    return project_world_point_to_camera(empty.matrix_world.translation, parent)
+    return project_point_relative_to_reference(empty.matrix_world.translation, empty)
 
-def project_world_point_to_camera(point, parent=None):
-    point_2d = project_point_to_camera(point)
-    if not parent:
-        return point_2d
-    parent_co = parent.matrix_world.translation
-    parent_2d = project_point_to_camera(parent_co)
-    delta_2d = point_2d - parent_2d
-    return convert_delta_to_parent_local(delta_2d, parent)
+#endregion
 
-def convert_delta_to_parent_local(delta_2d, parent):
-    axis_x, axis_y = calculate_parent_axes_in_camera_2d(parent)
-    matrix = Matrix(((axis_x.x, axis_y.x), (axis_x.y, axis_y.y)))
-    if abs(matrix.determinant()) < 1e-9:
-        return delta_2d
-    local = matrix.inverted() @ Vector((delta_2d.x, delta_2d.y))
-    local_delta = Vector((local.x, local.y))
-    return local_delta
-
-def calculate_parent_axes_in_camera_2d(parent):
-    parent_coordinates = parent.matrix_world.translation
-    basis = parent.matrix_world.to_3x3()
-    parent_2d = project_point_to_camera(parent_coordinates)
-    delta_x = parent_coordinates + basis.col[0]
-    delta_y = parent_coordinates + basis.col[1]
-    x = project_point_to_camera(delta_x)
-    y = project_point_to_camera(delta_y)
-    x_2d = x - parent_2d
-    y_2d = y - parent_2d
-    return x_2d, y_2d
+#region Camera
 
 def project_point_to_camera(point):
     scene, camera, aspect_ratio = spine_utilities.resolve_scene_data()
