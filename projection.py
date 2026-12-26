@@ -1,9 +1,12 @@
 import bpy_extras
 from math import radians
 from mathutils import Matrix, Vector
+from mathutils import geometry as geometry_utilities
 import importlib
 from . import calculation
+from . import spine_image
 from . import spine_utilities
+from . import utilities
 
 importlib.reload(calculation)
 importlib.reload(spine_utilities)
@@ -30,48 +33,30 @@ def project_point_relative_to_reference(point, geometry):
 
 #endregion
 
-#region Vertex Projections
+#region Mesh Projections
 
-def project_object_vertices_to_camera(geometry):
-    evaluated_object = spine_utilities.resolve_object(geometry)
-    mesh = evaluated_object.to_mesh()
+def project_vertices_to_camera(points, geometry):
+    reference_point = resolve_reference_point(geometry)
+    reference_2d = project_point_to_camera(reference_point)
     vertices_2d = []
-    for vertex in mesh.vertices:
-        vertex_2d = project_vertex_to_camera(vertex, geometry)
-        vertices_2d.append(vertex_2d)
-    evaluated_object.to_mesh_clear()
+    for point in points:
+        point_2d = project_point_to_camera(point)
+        vertices_2d.append({ "position": point_2d - reference_2d })
     return vertices_2d
 
-def project_vertex_to_camera(vertex, geometry):
-    coordinates = geometry.matrix_world @ vertex.co
-    position = project_point_relative_to_reference(coordinates, geometry)
-    return {
-        "position": position
-    }
+def divide_by_length(vector, length):
+    return vector / length if length > 0 else vector * 0
 
-def project_object_polygon_centers_to_camera(geometry):
-    centers_2d = []
-    for polygon in geometry.data.polygons:
-        center_2d = project_object_polygon_center_to_camera(polygon, geometry)
-        centers_2d.append(center_2d)
-    return centers_2d
-
-def project_object_polygon_center_to_camera(polygon, geometry):
-    origin_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
-    diagonal_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[2]].co
-    x_axis_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[1]].co
-    y_axis_vertex = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[3]].co
-    origin_point = project_point_to_camera(origin_vertex)
-    x_axis_point = project_point_to_camera(x_axis_vertex)
-    y_axis_point = project_point_to_camera(y_axis_vertex)
-    x_axis_vector = x_axis_point - origin_point
-    y_axis_vector = y_axis_point - origin_point
-    base_x_axis_edge_length = (x_axis_vertex - origin_vertex).length
-    base_y_axis_edge_length = (y_axis_vertex - origin_vertex).length
-    x_axis_per_world_unit = x_axis_vector / base_x_axis_edge_length if base_x_axis_edge_length > 0 else x_axis_vector * 0
-    y_axis_per_world_unit = y_axis_vector / base_y_axis_edge_length if base_y_axis_edge_length > 0 else y_axis_vector * 0
+def project_face_to_camera(layout, points, geometry):
+    corners = layout.corners
+    width, height = layout.size
+    origin_2d = project_point_to_camera(points[corners.origin])
+    x_axis_2d = project_point_to_camera(points[corners.x_axis])
+    y_axis_2d = project_point_to_camera(points[corners.y_axis])
+    x_axis_per_world_unit = divide_by_length(x_axis_2d - origin_2d, width)
+    y_axis_per_world_unit = divide_by_length(y_axis_2d - origin_2d, height)
     basis = calculation.decompose_basis_2d(x_axis_per_world_unit, y_axis_per_world_unit)
-    center_point = (origin_vertex + diagonal_vertex) / 2
+    center_point = spine_image.resolve_face_center(corners, points)
     position = project_point_relative_to_reference(center_point, geometry)
     return {
         "position": position,
@@ -84,21 +69,23 @@ def project_object_polygon_center_to_camera(polygon, geometry):
 
 #region Facing
 
-def calculate_projected_polygon_area(polygon, geometry):
-    points_2d = []
-    for vertex_index in polygon.vertices:
-        world_point = geometry.matrix_world @ geometry.data.vertices[vertex_index].co
-        point_2d = project_point_to_camera(world_point)
-        points_2d.append(point_2d)
-    doubled_area = 0.0
-    for index, point_2d in enumerate(points_2d):
-        next_point_2d = points_2d[(index + 1) % len(points_2d)]
-        doubled_area += point_2d.x * next_point_2d.y - next_point_2d.x * point_2d.y
-    return doubled_area / 2
+def calculate_projected_polygon_area(polygon_points):
+    points_2d = [project_point_to_camera(point) for point in polygon_points]
+    positions = [(point_2d.x, point_2d.y) for point_2d in points_2d]
+    return calculation.calculate_signed_area(positions)
 
-def is_polygon_facing_camera(polygon, geometry):
-    projected_area = calculate_projected_polygon_area(polygon, geometry)
-    return projected_area > 0
+def is_plane_facing_camera(polygon_points):
+    _, camera, _ = spine_utilities.resolve_scene_data()
+    normal = geometry_utilities.normal(polygon_points)
+    direction_to_camera = camera.matrix_world.translation - polygon_points[0]
+    return normal.dot(direction_to_camera) > 0
+
+def is_polygon_facing_camera(polygon_points):
+    is_fully_in_front = all(is_point_in_front_of_camera(point) for point in polygon_points)
+    return calculate_projected_polygon_area(polygon_points) > 0 if is_fully_in_front else is_plane_facing_camera(polygon_points)
+
+def is_any_point_in_front_of_camera(points):
+    return any(is_point_in_front_of_camera(point) for point in points)
 
 #endregion
 
@@ -155,9 +142,25 @@ def project_empty_point_to_camera(empty):
 
 #region Camera
 
+def calculate_missing_camera_distance(point):
+    _, camera, _ = spine_utilities.resolve_scene_data()
+    is_perspective = utilities.is_perspective_camera(camera)
+    distance = -(camera.matrix_world.inverted() @ point).z if is_perspective else 0.0
+    return camera.data.clip_start - distance if is_perspective else 0.0
+
+def is_point_in_front_of_camera(point):
+    return calculate_missing_camera_distance(point) <= 0
+
+def push_in_front_of_camera(point):
+    _, camera, _ = spine_utilities.resolve_scene_data()
+    missing_distance = calculate_missing_camera_distance(point)
+    view_direction = -camera.matrix_world.col[2].to_3d().normalized()
+    return point + view_direction * missing_distance if missing_distance > 0 else point
+
 def project_point_to_camera(point):
     scene, camera, aspect_ratio = spine_utilities.resolve_scene_data()
-    point_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, point)
+    visible_point = push_in_front_of_camera(point)
+    point_2d = bpy_extras.object_utils.world_to_camera_view(scene, camera, visible_point)
     return calculation.convert_point_to_center_space(point_2d, aspect_ratio)
 
 #endregion

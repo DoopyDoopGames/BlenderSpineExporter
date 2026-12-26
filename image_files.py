@@ -6,7 +6,17 @@ from collections import namedtuple
 
 #region Types
 
-ImageFile = namedtuple("ImageFile", ["file_name", "source_path", "content"])
+ImageFile = namedtuple("ImageFile", [
+    "file_name",
+    "source_path",
+    "content"
+])
+
+ImageDescription = namedtuple("ImageDescription", [""
+    "source_key",
+    "stem",
+    "folder_name"
+])
 
 #endregion
 
@@ -19,6 +29,40 @@ PLACEHOLDER_SIZE = 64
 PLACEHOLDER_BORDER = 3
 PLACEHOLDER_FILL = (255, 255, 255, 255)
 PLACEHOLDER_EDGE = (190, 190, 190, 255)
+
+#endregion
+
+#region Names
+
+def find_free_name(name, used_names):
+    free_name = name
+    suffix = 2
+    while free_name.lower() in used_names:
+        free_name = f"{name}_{suffix}"
+        suffix += 1
+    return free_name
+
+def count_stems(descriptions):
+    stem_counts = {}
+    for description in descriptions:
+        stem = description.stem.lower()
+        stem_counts[stem] = stem_counts.get(stem, 0) + 1
+    return stem_counts
+
+def assign_unique_names(descriptions):
+    descriptions_by_source = { description.source_key: description for description in descriptions }
+    unique_descriptions = sorted(descriptions_by_source.values(), key=lambda description: description.source_key)
+    stem_counts = count_stems(unique_descriptions)
+    distinct = [description for description in unique_descriptions if stem_counts[description.stem.lower()] == 1]
+    colliding = [description for description in unique_descriptions if stem_counts[description.stem.lower()] > 1]
+    names_by_source = { description.source_key: description.stem for description in distinct }
+    used_names = { name.lower() for name in names_by_source.values() }
+    for description in colliding:
+        prefixed_name = f"{description.folder_name}_{description.stem}" if description.folder_name else description.stem
+        name = find_free_name(prefixed_name, used_names)
+        names_by_source[description.source_key] = name
+        used_names.add(name.lower())
+    return names_by_source
 
 #endregion
 

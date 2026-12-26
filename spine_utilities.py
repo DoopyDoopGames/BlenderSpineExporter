@@ -1,9 +1,9 @@
 import bpy
 import importlib
 from . import calculation
+from . import mesh_topology
 from . import projection
 from . import spine_material
-from . import spine_mesh
 from . import spine_settings
 from . import spine_bone
 from . import utilities
@@ -17,7 +17,8 @@ DEGENERATE_SCALE_RATIO = 1e-3
 #region Frames
 
 def calculate_frame_time(frame):
-    return calculation.round_value(frame / bpy.context.scene.render.fps)
+    render = bpy.context.scene.render
+    return calculation.round_value(frame * render.fps_base / render.fps)
 
 #endregion
 
@@ -44,13 +45,6 @@ def resolve_scene_data():
     render = scene.render
     aspect_ratio = render.resolution_x / render.resolution_y
     return scene, camera, aspect_ratio
-
-def resolve_object(geometry):
-    if geometry.type == 'MESH':
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        evaluated_object = geometry.evaluated_get(depsgraph)
-        return evaluated_object
-    return geometry
 
 def collect_exportable_objects(candidates):
     geometries = []
@@ -144,22 +138,25 @@ def describe_duplicate_names(duplicate_names):
     descriptions = [f"'{name}' ({', '.join(object_names)})" for name, object_names in duplicate_names.items()]
     return "Objects share a Spine name: " + "; ".join(descriptions)
 
-def find_export_problem(rig):
+def find_scene_problem(rig):
     scene = bpy.context.scene
     output_path = utilities.resolve_raw_output_path(scene)
     is_relative_output = output_path.startswith("//")
-    objects = resolve_export_objects(rig)
-    duplicate_names = find_duplicate_names(objects)
     is_in_tweak_mode = rig is not None and rig.animation_data is not None and rig.animation_data.use_tweak_mode
     problem = None
-    if not objects:
-        problem = "Nothing to export: set 'Export As' on the objects to export (Object Properties > Spine Export)"
-    elif scene.camera is None:
+    if scene.camera is None:
         problem = "The scene has no active camera"
     elif is_relative_output and not bpy.data.filepath:
         problem = "Save the .blend file or choose an absolute output path"
     elif is_in_tweak_mode:
         problem = "Leave NLA tweak mode before exporting"
+    return problem
+
+def find_objects_problem(objects):
+    duplicate_names = find_duplicate_names(objects)
+    problem = None
+    if not objects:
+        problem = "Nothing to export: set 'Export As' on the objects to export (Object Properties > Spine Export)"
     elif duplicate_names:
         problem = describe_duplicate_names(duplicate_names)
     return problem
@@ -199,6 +196,18 @@ def uses_deform(geometry):
     is_mesh_attachment = resolve_export_mode(geometry) in (spine_settings.MODE_SINGLE_MESH, spine_settings.MODE_MESH_PER_FACE)
     return is_mesh_attachment and resolve_vertex_motion(geometry) == spine_settings.VERTEX_MOTION_DEFORM
 
+def uses_rigid_bones(geometry):
+    is_mesh_attachment = resolve_export_mode(geometry) in (spine_settings.MODE_SINGLE_MESH, spine_settings.MODE_MESH_PER_FACE)
+    return is_mesh_attachment and resolve_vertex_motion(geometry) == spine_settings.VERTEX_MOTION_RIGID
+
+def uses_skinned_bones(geometry):
+    is_mesh_attachment = resolve_export_mode(geometry) in (spine_settings.MODE_SINGLE_MESH, spine_settings.MODE_MESH_PER_FACE)
+    return is_mesh_attachment and resolve_vertex_motion(geometry) == spine_settings.VERTEX_MOTION_SKINNED
+
+def is_shaded(geometry):
+    settings = getattr(geometry, "spine_export", None)
+    return resolve_export_mode(geometry) in MESH_MODES and (settings is None or settings.use_shading)
+
 def resolve_face_texture(geometry):
     settings = getattr(geometry, "spine_export", None)
     is_legacy = is_using_name_suffix(geometry)
@@ -227,12 +236,23 @@ def is_exportable_empty(geometry):
 def is_exportable_transforms_empty(geometry):
     return resolve_export_mode(geometry) == spine_settings.MODE_PLANE_BONE
 
+def is_in_visible_collection(geometry, layer_collection):
+    is_visible_here = layer_collection.visible_get() and geometry.name in layer_collection.collection.objects
+    return is_visible_here or any(is_in_visible_collection(geometry, child) for child in layer_collection.children)
+
+def is_hidden_by_keys(geometry):
+    is_keyed_hidden = geometry.hide_viewport and utilities.is_property_keyed(geometry, utilities.HIDE_VIEWPORT)
+    return is_keyed_hidden and not geometry.hide_get() and is_in_visible_collection(geometry, bpy.context.view_layer.layer_collection)
+
+def is_ever_visible(geometry):
+    return geometry.visible_get() or is_hidden_by_keys(geometry)
+
 def is_exportable_parent_empty(geometry):
-    return is_exportable_empty(geometry) and geometry.visible_get()
+    return is_exportable_empty(geometry) and is_ever_visible(geometry)
 
 def is_exportable_object(geometry):
     mode = resolve_export_mode(geometry)
-    return mode != spine_settings.MODE_NONE and geometry.visible_get()
+    return mode != spine_settings.MODE_NONE and is_ever_visible(geometry)
 
 def resolve_rig_descendants(rig):
     return list(rig.children_recursive) if rig is not None else []
@@ -288,7 +308,7 @@ def resolve_pose_tolerances(position_tolerance, rotation_tolerance, other_tolera
 def is_pose_within_tolerance(predicted_pose, actual_pose, tolerances):
     return all(abs(predicted_value - actual_value) <= tolerance for predicted_value, actual_value, tolerance in zip(predicted_pose, actual_pose, tolerances))
 
-def is_sample_on_segment(start_sample, end_sample, sample, tolerances):
+def is_sample_on_segment(start_sample, end_sample, sample, tolerances, measure_pose):
     _, _, start_time, start_pose = start_sample
     _, _, end_time, end_pose = end_sample
     _, _, time, pose = sample
@@ -296,10 +316,12 @@ def is_sample_on_segment(start_sample, end_sample, sample, tolerances):
     has_duration = abs(duration) > 1e-12
     progress = (time - start_time) / duration if has_duration else 0.0
     predicted_pose = interpolate_pose(start_pose, end_pose, progress)
-    return has_duration and is_pose_within_tolerance(predicted_pose, pose, tolerances)
+    predicted_measurement = measure_pose(predicted_pose)
+    actual_measurement = measure_pose(pose)
+    return has_duration and is_pose_within_tolerance(predicted_measurement, actual_measurement, tolerances)
 
-def are_samples_on_segment(start_sample, end_sample, samples, tolerances):
-    return all(is_sample_on_segment(start_sample, end_sample, sample, tolerances) for sample in samples)
+def are_samples_on_segment(start_sample, end_sample, samples, tolerances, measure_pose):
+    return all(is_sample_on_segment(start_sample, end_sample, sample, tolerances, measure_pose) for sample in samples)
 
 def resolve_continuous_angle(angle, previous_angle, can_flip):
     reference_angle = previous_angle if previous_angle is not None else 0.0
@@ -324,11 +346,14 @@ def hold_degenerate_axis_angles(keyframe, previous_angles):
     is_x_axis_degenerate = "x" in scale and abs(scale["x"]) < DEGENERATE_SCALE_RATIO
     is_y_axis_degenerate = "y" in scale and abs(scale["y"]) < DEGENERATE_SCALE_RATIO
     can_hold_rotation = is_x_axis_degenerate and "value" in rotate and "y" in shear and previous_rotation is not None
+    can_hold_uniform_rotation = is_x_axis_degenerate and is_y_axis_degenerate and "value" in rotate and "y" not in shear and previous_rotation is not None
     can_hold_shear_y = is_y_axis_degenerate and "y" in shear and previous_shear_y is not None
     if can_hold_rotation:
         rotation_adjustment = rotate["value"] - previous_rotation
         rotate["value"] = previous_rotation
         shear["y"] = shear["y"] + rotation_adjustment
+    if can_hold_uniform_rotation:
+        rotate["value"] = previous_rotation
     if can_hold_shear_y:
         shear["y"] = previous_shear_y
     return held_keyframe
@@ -373,7 +398,16 @@ def simplify_push_values(state, frame, keyframe, values, tolerance, emit_fn):
     tolerances = (tolerance,) * len(pose)
     simplify_push_sample(state, sample, tolerances, emit_fn)
 
-def simplify_push_sample(state, sample, tolerances, emit_fn):
+def simplify_push_measured(state, frame, keyframe, tolerance, measure_pose, emit_fn):
+    pose = resolve_keyframe_pose(keyframe)
+    sample = build_sample(frame, keyframe, pose)
+    tolerances = (tolerance,) * len(measure_pose(pose))
+    simplify_push_sample(state, sample, tolerances, emit_fn, measure_pose)
+
+def keep_pose(pose):
+    return pose
+
+def simplify_push_sample(state, sample, tolerances, emit_fn, measure_pose=keep_pose):
     frame, keyframe, _, _ = sample
     if not state.get("initialized", False):
         emit_fn(frame, keyframe)
@@ -382,7 +416,7 @@ def simplify_push_sample(state, sample, tolerances, emit_fn):
         state["candidate"] = sample
     else:
         trial_dropped = state["dropped"] + [state["candidate"]]
-        can_drop_candidate = are_samples_on_segment(state["anchor"], sample, trial_dropped, tolerances)
+        can_drop_candidate = are_samples_on_segment(state["anchor"], sample, trial_dropped, tolerances, measure_pose)
         if can_drop_candidate:
             state.update(candidate=sample, dropped=trial_dropped)
         else:
@@ -417,24 +451,24 @@ def find_spine_bone_by_name(bones, name):
 
 #region Draw Order
 
-def calculate_depths(geometries):
+def calculate_depths(geometries, snapshots):
     _, camera, _ = resolve_scene_data()
     depth_map = []
     for geometry in geometries:
-        if geometry.type == 'MESH':
-            if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
-                for polygon in geometry.data.polygons:
-                    attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
-                    depth = utilities.get_polygon_depth(geometry, polygon, camera)
-                    depth_map.append((attachment_point, depth))
-            if is_exportable_single_mesh(geometry):
-                attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
-                depth = utilities.get_geometry_depth(geometry, camera)
+        if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
+            snapshot = snapshots[geometry.name]
+            for polygon in snapshot.topology.polygons:
+                attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
+                depth = utilities.get_polygon_depth(polygon, snapshot.points, camera)
                 depth_map.append((attachment_point, depth))
+        elif is_exportable_single_mesh(geometry):
+            attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
+            depth = utilities.get_mesh_depth(snapshots[geometry.name], camera)
+            depth_map.append((attachment_point, depth))
     return depth_map
 
-def calculate_draw_order(geometries):
-    depth_map = calculate_depths(geometries)
+def calculate_draw_order(geometries, snapshots):
+    depth_map = calculate_depths(geometries, snapshots)
     sorted_depth_map = sorted(depth_map, key=lambda entry: (entry[1], entry[0]))
     return [attachment_point for attachment_point, _ in sorted_depth_map]
 
@@ -467,16 +501,23 @@ def hides_back_face(geometry, polygon, is_closed):
     hides_automatically = back_faces == spine_settings.BACK_FACES_AUTO and (is_closed or is_material_culled)
     return back_faces == spine_settings.BACK_FACES_HIDE or hides_automatically
 
-def is_polygon_visible(geometry, polygon, is_closed):
-    hides = hides_back_face(geometry, polygon, is_closed)
-    return not hides or projection.is_polygon_facing_camera(polygon, geometry)
+def is_polygon_visible(geometry, polygon, snapshot):
+    polygon_points = [snapshot.points[vertex_index] for vertex_index in polygon.vertices]
+    hides = hides_back_face(geometry, polygon, snapshot.topology.is_closed)
+    is_in_front = projection.is_any_point_in_front_of_camera(polygon_points)
+    return is_in_front and (not hides or projection.is_polygon_facing_camera(polygon_points))
 
-def is_single_mesh_visible(geometry, is_closed):
-    return any(is_polygon_visible(geometry, polygon, is_closed) for polygon in geometry.data.polygons)
+def is_single_mesh_visible(geometry, snapshot):
+    return any(is_polygon_visible(geometry, polygon, snapshot) for polygon in snapshot.topology.polygons)
+
+def resolve_displayed_mesh(geometry):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    return geometry.evaluated_get(depsgraph).data if len(geometry.modifiers) > 0 else geometry.data
 
 def explain_back_faces(geometry):
     back_faces = resolve_back_faces(geometry)
-    is_closed = spine_mesh.is_mesh_closed(geometry.data)
+    displayed_mesh = resolve_displayed_mesh(geometry)
+    is_closed = mesh_topology.are_polygons_closed(displayed_mesh.polygons)
     is_material_culled = spine_material.is_any_material_backface_culled(geometry)
     if back_faces != spine_settings.BACK_FACES_AUTO:
         explanation = (back_faces == spine_settings.BACK_FACES_HIDE, "set to Hide" if back_faces == spine_settings.BACK_FACES_HIDE else "set to Show")
@@ -488,38 +529,32 @@ def explain_back_faces(geometry):
         explanation = (False, "open mesh")
     return explanation
 
-def calculate_visibility(geometries):
+def calculate_visibility(geometries, snapshots, hidden_names):
     visibility_by_attachment_point = {}
     for geometry in geometries:
-        is_per_face = is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry)
-        is_closed = geometry.type == 'MESH' and spine_mesh.is_mesh_closed(geometry.data)
-        if geometry.type == 'MESH' and is_per_face:
-            for polygon in geometry.data.polygons:
+        is_shown = geometry.name not in hidden_names
+        if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
+            snapshot = snapshots[geometry.name]
+            for polygon in snapshot.topology.polygons:
                 attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
-                visibility_by_attachment_point[attachment_point] = is_polygon_visible(geometry, polygon, is_closed)
-        if geometry.type == 'MESH' and is_exportable_single_mesh(geometry):
+                visibility_by_attachment_point[attachment_point] = is_shown and is_polygon_visible(geometry, polygon, snapshot)
+        elif is_exportable_single_mesh(geometry):
             attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
-            visibility_by_attachment_point[attachment_point] = is_single_mesh_visible(geometry, is_closed)
+            visibility_by_attachment_point[attachment_point] = is_shown and is_single_mesh_visible(geometry, snapshots[geometry.name])
     return visibility_by_attachment_point
 
-def resolve_face_image_path(geometry, polygon):
-    material = spine_material.resolve_polygon_material(geometry, polygon)
-    return spine_material.resolve_material_image_path(material)
-
-def calculate_placeholder_colors(geometries):
+def calculate_placeholder_colors(geometries, snapshots):
     colors_by_attachment_point = {}
     for geometry in geometries:
         is_per_face = is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry)
-        if geometry.type == 'MESH' and is_per_face:
-            for polygon in geometry.data.polygons:
-                if resolve_face_image_path(geometry, polygon) is None:
+        if is_per_face or is_exportable_single_mesh(geometry):
+            polygons = snapshots[geometry.name].topology.polygons
+            colored_polygons = polygons if is_per_face else polygons[:1]
+            for polygon in colored_polygons:
+                material = spine_material.resolve_polygon_material(geometry, polygon)
+                if spine_material.find_material_image(material) is None:
                     attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
                     colors_by_attachment_point[attachment_point] = spine_material.resolve_placeholder_color(geometry, polygon.index)
-        if geometry.type == 'MESH' and is_exportable_single_mesh(geometry):
-            material = spine_material.resolve_object_material(geometry)
-            if spine_material.resolve_material_image_path(material) is None:
-                attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
-                colors_by_attachment_point[attachment_point] = spine_material.resolve_placeholder_color(geometry, 0)
     return colors_by_attachment_point
 
 #endregion

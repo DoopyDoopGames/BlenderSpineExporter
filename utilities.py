@@ -16,6 +16,12 @@ AnimationState = namedtuple("AnimationState", [
     "pose",
 ])
 
+HideState = namedtuple("HideState", [
+    "geometry",
+    "hide_viewport",
+    "muted_fcurves"
+])
+
 ANIMATABLE_DATA_COLLECTIONS = (
     "objects",
     "meshes",
@@ -53,6 +59,15 @@ TRANSFORM_CHANNELS = (
     "rotation_axis_angle",
     "scale"
 )
+REST_TRANSFORM = {
+    "location": (0.0, 0.0, 0.0),
+    "rotation_quaternion": (1.0, 0.0, 0.0, 0.0),
+    "rotation_euler": (0.0, 0.0, 0.0),
+    "rotation_axis_angle": (0.0, 0.0, 1.0, 0.0),
+    "scale": (1.0, 1.0, 1.0),
+}
+HIDE_VIEWPORT = "hide_viewport"
+HIDE_RENDER = "hide_render"
 
 #endregion
 
@@ -187,11 +202,115 @@ def update_animation(rig, action):
     rig.animation_data.action = action
     assign_action_slot(rig.animation_data)
 
+def reset_keyed_channels(channels, path_prefix, keyed_data_paths):
+    return { channel: REST_TRANSFORM[channel] if path_prefix + channel in keyed_data_paths else value for channel, value in channels.items() }
+
+def resolve_bone_path_prefix(bone_name):
+    escaped_name = bpy.utils.escape_identifier(bone_name)
+    return f'pose.bones["{escaped_name}"].'
+
+def calculate_rest_pose(pose, keyed_data_paths):
+    object_channels, bone_channels = pose
+    rest_object_channels = reset_keyed_channels(object_channels, "", keyed_data_paths)
+    rest_bone_channels = {}
+    for bone_name, channels in bone_channels.items():
+        path_prefix = resolve_bone_path_prefix(bone_name)
+        rest_bone_channels[bone_name] = reset_keyed_channels(channels, path_prefix, keyed_data_paths)
+    return rest_object_channels, rest_bone_channels
+
+def apply_rest_pose(rig):
+    rig_actions = resolve_rig_actions(rig)
+    keyed_data_paths = { fcurve.data_path for action in rig_actions for fcurve in resolve_action_fcurves(action) }
+    current_pose = capture_pose(rig)
+    rest_pose = calculate_rest_pose(current_pose, keyed_data_paths)
+    if rig.animation_data is not None:
+        rig.animation_data.use_nla = False
+        rig.animation_data.action = None
+    apply_pose(rig, rest_pose)
+
 def assign_action_slot(animation_data):
     has_unassigned_slot = hasattr(animation_data, "action_slot") and animation_data.action_slot is None
     suitable_slots = list(animation_data.action_suitable_slots) if has_unassigned_slot else []
     if suitable_slots:
         animation_data.action_slot = suitable_slots[0]
+
+#endregion
+
+#region Animated Visibility
+
+def resolve_slot_fcurves(action, slot):
+    has_layers = bool(getattr(action, "layers", None))
+    channelbags = [channelbag for layer in action.layers for strip in layer.strips for channelbag in strip.channelbags] if has_layers else []
+    slot_fcurves = [fcurve for channelbag in channelbags if slot is not None and channelbag.slot_handle == slot.handle for fcurve in channelbag.fcurves]
+    return slot_fcurves if has_layers else resolve_action_fcurves(action)
+
+def collect_strip_fcurves(strips):
+    fcurves = []
+    for strip in strips:
+        if strip.action is not None:
+            action_slot = getattr(strip, "action_slot", None)
+            fcurves.extend(resolve_slot_fcurves(strip.action, action_slot))
+        nested_fcurves = collect_strip_fcurves(strip.strips)
+        fcurves.extend(nested_fcurves)
+    return fcurves
+
+def collect_active_fcurves(geometry):
+    animation_data = geometry.animation_data
+    fcurves = []
+    if animation_data is not None:
+        if animation_data.action is not None:
+            action_slot = getattr(animation_data, "action_slot", None)
+            fcurves.extend(resolve_slot_fcurves(animation_data.action, action_slot))
+        for track in animation_data.nla_tracks:
+            track_fcurves = collect_strip_fcurves(track.strips)
+            fcurves.extend(track_fcurves)
+    return [fcurve for fcurve in fcurves if not fcurve.mute]
+
+def collect_property_fcurves(geometry, data_path):
+    return [fcurve for fcurve in collect_active_fcurves(geometry) if fcurve.data_path == data_path]
+
+def is_property_keyed(geometry, data_path):
+    return len(collect_property_fcurves(geometry, data_path)) > 0
+
+def find_hidden_names(viewport_keyed_objects, render_keyed_objects):
+    hidden_in_viewport = { geometry.name for geometry in viewport_keyed_objects if geometry.hide_viewport }
+    hidden_in_render = { geometry.name for geometry in render_keyed_objects if geometry.hide_render }
+    return frozenset(hidden_in_viewport | hidden_in_render)
+
+def capture_hidden_names(objects, frames):
+    scene = bpy.context.scene
+    viewport_keyed_objects = [geometry for geometry in objects if is_property_keyed(geometry, HIDE_VIEWPORT)]
+    render_keyed_objects = [geometry for geometry in objects if is_property_keyed(geometry, HIDE_RENDER)]
+    setup_hidden_names = find_hidden_names(viewport_keyed_objects, render_keyed_objects)
+    hidden_names_by_frame = {}
+    if viewport_keyed_objects or render_keyed_objects:
+        for frame in frames:
+            scene.frame_set(frame)
+            hidden_names_by_frame[frame] = find_hidden_names(viewport_keyed_objects, render_keyed_objects)
+    return setup_hidden_names, hidden_names_by_frame
+
+def capture_hide_states(objects):
+    hide_states = []
+    for geometry in objects:
+        fcurves = collect_property_fcurves(geometry, HIDE_VIEWPORT)
+        if fcurves:
+            hide_states.append(HideState(geometry, geometry.hide_viewport, fcurves))
+    return hide_states
+
+def apply_hide_states_mute(hide_states, is_muted):
+    for hide_state in hide_states:
+        for fcurve in hide_state.muted_fcurves:
+            fcurve.mute = is_muted
+
+def keep_animated_objects_evaluated(hide_states):
+    apply_hide_states_mute(hide_states, True)
+    for hide_state in hide_states:
+        hide_state.geometry.hide_viewport = False
+
+def restore_hide_states(hide_states):
+    for hide_state in hide_states:
+        hide_state.geometry.hide_viewport = hide_state.hide_viewport
+    apply_hide_states_mute(hide_states, False)
 
 #endregion
 
@@ -222,20 +341,14 @@ def save_file(spine):
 
 #region Blender
 
-def get_geometry_depth(geometry, camera):
-    min_depth = sys.float_info.max
-    for polygon in geometry.data.polygons:
-        depth = get_polygon_depth(geometry, polygon, camera)
-        if depth < min_depth:
-            min_depth = depth
-    return min_depth
-
-def get_polygon_depth(geometry, polygon, camera):
-    vertex_0 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[0]].co
-    vertex_2 = geometry.matrix_world @ geometry.data.vertices[polygon.vertices[2]].co
-    center_world = (vertex_0 + vertex_2) / 2
+def get_polygon_depth(polygon, points, camera):
+    center_world = (points[polygon.vertices[0]] + points[polygon.vertices[2]]) / 2
     camera_space_position = camera.matrix_world.inverted() @ center_world
     return camera_space_position.z
+
+def get_mesh_depth(snapshot, camera):
+    depths = [get_polygon_depth(polygon, snapshot.points, camera) for polygon in snapshot.topology.polygons]
+    return min(depths, default=sys.float_info.max)
 
 def is_perspective_camera(camera):
     return camera.data.type == 'PERSP'

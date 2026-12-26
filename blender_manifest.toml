@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "blender_to_spine_exporter"
-version = "0.0.1"
+version = "1.0.0"
 name = "Blender to Spine Exporter"
 tagline = "Export Blender animations to Spine"
 maintainer = "uncleF <uncle.funkay@gmail.com>"
@@ -10,9 +10,12 @@ blender_version_min = "4.2.0"
 license = [
   "SPDX:GPL-3.0-or-later",
 ]
+
+[build]
 paths_exclude_pattern = [
   "__pycache__/",
   "/.git/",
   "/*.zip",
-  "/demo/"
+  "/demo/",
+  "/docs/"
 ]

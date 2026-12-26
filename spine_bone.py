@@ -1,18 +1,22 @@
 import importlib
 from . import calculation
 from . import projection
+from . import spine_rigid
+from . import spine_skinned
 from . import spine_utilities
 
 importlib.reload(calculation)
 importlib.reload(projection)
 importlib.reload(spine_utilities)
 
-def export_spine_bones(geometries):
+def export_spine_bones(context):
     bones = build_spine_bone_array()
-    for geometry in geometries:
+    for geometry in context.objects:
         if (geometry.type == 'MESH'):
             if spine_utilities.is_exportable_separate_images(geometry):
-                vertices_2d = projection.project_object_polygon_centers_to_camera(geometry)
+                points = context.setup_snapshots[geometry.name].points
+                layouts = context.face_layouts[geometry.name]
+                vertices_2d = [projection.project_face_to_camera(layout, points, geometry) for layout in layouts]
                 bone_parent = resolve_bone_parent(geometry)
                 for vertex_index, vertex_2d in enumerate(vertices_2d):
                     bone_name = resolve_spine_bone_name(geometry, vertex_index)
@@ -30,8 +34,13 @@ def export_spine_bones(geometries):
                     }
                     bone = build_spine_bone_data(bone_name, frame_bone_name, bone_transforms)
                     bones.append(bone)
-            elif not spine_utilities.uses_deform(geometry):
-                vertices_2d = projection.project_object_vertices_to_camera(geometry)
+            elif geometry.name in context.rigid_layouts:
+                points = context.setup_snapshots[geometry.name].points
+                bone_parent = resolve_bone_parent(geometry)
+                rigid_bones = spine_rigid.export_rigid_bones(geometry, context.rigid_layouts[geometry.name], points, bone_parent)
+                bones.extend(rigid_bones)
+            elif not spine_utilities.uses_deform(geometry) and not spine_utilities.uses_skinned_bones(geometry):
+                vertices_2d = projection.project_vertices_to_camera(context.setup_snapshots[geometry.name].points, geometry)
                 bone_parent = resolve_bone_parent(geometry)
                 for vertex_index, vertex_2d in enumerate(vertices_2d):
                     bone_name = resolve_spine_bone_name(geometry, vertex_index)
@@ -66,7 +75,8 @@ def export_spine_bones(geometries):
             else:
                 bone = build_spine_bone_data(bone_name, bone_parent, empty_2d)
                 bones.append(bone)
-    return bones
+    skin_bones = spine_skinned.export_skin_bones(context.skinning)
+    return bones + skin_bones
 
 def resolve_bone_transformation(bone, point_2d):
     transformation = {}

@@ -1,4 +1,6 @@
+import bpy
+
 def export_spine_skeleton():
     return {
-        "spine": "4.2"
+        "spine": bpy.context.scene.spine_version
     }
