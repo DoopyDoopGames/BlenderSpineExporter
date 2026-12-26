@@ -48,10 +48,6 @@ def build_export_context(rig, objects, setup_hidden_names, hidden_names_by_frame
 
 #region Frames
 
-def capture_frame_snapshot(context, geometry):
-    topology = context.setup_snapshots[geometry.name].topology
-    return mesh_topology.capture_snapshot(geometry, topology)
-
 def capture_frame_snapshots(context):
     topologies = { name: snapshot.topology for name, snapshot in context.setup_snapshots.items() }
     return mesh_topology.capture_snapshots(context.objects, topologies)

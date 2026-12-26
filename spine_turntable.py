@@ -13,6 +13,7 @@ Turntable = namedtuple("Turntable", [
     "turning",
     "step_count",
     "animation_name",
+    "spin_animation_name",
     "control_bone_name",
     "has_control"
 ])
@@ -22,6 +23,7 @@ Turntable = namedtuple("Turntable", [
 #region Constants
 
 TURNTABLE_NAME = "turntable"
+SPIN_SUFFIX = "_spin"
 CONTROL_BONE_SUFFIX = "_control"
 CONTROL_BONE_LENGTH = 100
 CONTROL_BONE_MARGIN = 40
@@ -37,10 +39,11 @@ def find_free_name(name, used_names):
 
 def build_turntable(scene, turning, objects, animation_names):
     animation_name = find_free_name(TURNTABLE_NAME, animation_names)
+    spin_animation_name = find_free_name(TURNTABLE_NAME + SPIN_SUFFIX, animation_names)
     object_names = [spine_utilities.resolve_name_base(geometry) for geometry in objects]
     control_bone_name = find_free_name(TURNTABLE_NAME + CONTROL_BONE_SUFFIX, object_names)
     has_control = scene.spine_version == spine_settings.SPINE_VERSION_4_3
-    return Turntable(turning, scene.spine_turntable_steps, animation_name, control_bone_name, has_control)
+    return Turntable(turning, scene.spine_turntable_steps, animation_name, spin_animation_name, control_bone_name, has_control)
 
 def resolve_turntable(scene, turning, objects, animation_names):
     return build_turntable(scene, turning, objects, animation_names) if scene.spine_use_turntable else None
@@ -111,5 +114,15 @@ def switch_off_in_other_animations(context, animations):
     names_to_change = [name for name, animation in animations.items() if has_slider and needs_slider_off(turntable, name, animation)]
     slider_off = { "slider": { turntable.animation_name: { "mix": [{ "value": 0 }] } } } if has_slider else {}
     return { name: dict(animation, **slider_off) if name in names_to_change else animation for name, animation in animations.items() }
+
+def build_spin_animation(turntable, duration):
+    rotate_keys = [{ "time": 0.0 }, { "time": duration, "value": spine_turning.FULL_TURN_DEGREES }]
+    return { "bones": { turntable.control_bone_name: { "rotate": rotate_keys } } }
+
+def add_spin_animation(context, animations):
+    """The slider holds the model while its own animation plays, so the full turn is played with the control bone."""
+    constraints = build_constraints(context, animations)
+    spin_animations = { context.turntable.spin_animation_name: build_spin_animation(context.turntable, constraint["time"]) for constraint in constraints }
+    return dict(animations, **spin_animations)
 
 #endregion

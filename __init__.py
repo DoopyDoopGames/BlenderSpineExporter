@@ -191,6 +191,7 @@ def draw_advanced_settings(layout, scene):
     layout.prop(scene, "scaling_factor")
     layout.prop(scene, "sampling_interval")
     layout.prop(scene, "spine_depth_tolerance")
+    layout.prop(scene, "spine_use_readable_file")
 
 def draw_output_settings(layout, scene):
     layout.use_property_split = True

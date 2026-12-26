@@ -1,6 +1,7 @@
 import importlib
 from . import calculation
 from . import projection
+from . import spine_compaction
 from . import spine_rigid
 from . import spine_skinned
 from . import spine_utilities
@@ -100,6 +101,11 @@ def resolve_spine_bone_name(geometry, bone_index):
     bone_name_suffix = spine_utilities.resolve_name_suffix("bone", bone_index)
     return f"{bone_name_base}_{bone_name_suffix}"
 
+def resolve_spine_bone_names(geometry, count):
+    bone_name_base = spine_utilities.resolve_name_base(geometry)
+    bone_name_suffixes = [spine_utilities.resolve_name_suffix("bone", index) for index in range(count)]
+    return [f"{bone_name_base}_{suffix}" for suffix in bone_name_suffixes]
+
 def resolve_bone_parent(geometry):
     ancestor = spine_utilities.resolve_exportable_empty_ancestor(geometry)
     return spine_utilities.resolve_name_base(ancestor) if ancestor is not None else "root"
@@ -129,4 +135,4 @@ def build_spine_bone_data(name, parent, point_2d):
         spine_bone_data["scaleY"] = point_2d["scale"].y
     if "rotation" in point_2d:
         spine_bone_data["rotation"] = point_2d["rotation"]
-    return spine_bone_data
+    return spine_compaction.round_bone(spine_bone_data)

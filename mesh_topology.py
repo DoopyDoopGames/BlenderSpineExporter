@@ -1,5 +1,6 @@
 import bpy
 from collections import namedtuple
+from . import projection
 
 #region Types
 
@@ -22,7 +23,8 @@ MeshTopology = namedtuple("MeshTopology", [
 MeshSnapshot = namedtuple("MeshSnapshot", [
     "topology",
     "local_points",
-    "points"
+    "points",
+    "projection"
 ])
 
 class TopologyChangedError(Exception):
@@ -106,7 +108,8 @@ def capture_snapshot(geometry, topology):
         frame = bpy.context.scene.frame_current
         raise TopologyChangedError(f"'{geometry.name}' has a different number of vertices or faces at frame {frame} than in the setup pose. Spine meshes can't change their vertices: disable the modifier that does this, or set the object to Don't Export")
     world_points = tuple(geometry.matrix_world @ point for point in points)
-    return MeshSnapshot(topology, points, world_points)
+    mesh_projection = projection.project_mesh(world_points)
+    return MeshSnapshot(topology, points, world_points, mesh_projection)
 
 def capture_snapshots(geometries, topologies):
     return { geometry.name: capture_snapshot(geometry, topologies[geometry.name]) for geometry in geometries if geometry.type == 'MESH' }

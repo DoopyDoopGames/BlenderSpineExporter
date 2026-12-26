@@ -4,8 +4,6 @@ A Blender add-on that turns 3D scenes into [Spine](https://esotericsoftware.com)
 
 You model and animate in Blender. In Spine, or in your game, you get ordinary bones, meshes and animations.
 
-![A walking character exported in eight directions](docs/images/directions_preview.png)
-
 ## What it does
 
 - **Exports meshes, image cards and empties** as Spine meshes, regions and bones.
@@ -16,7 +14,8 @@ You model and animate in Blender. In Spine, or in your game, you get ordinary bo
 - **Bakes shading**, so faces get darker as they turn away from the light.
 - **Exports in 8 directions** for isometric and top-down games.
 - **Makes a turntable.** In Spine 4.3, one control bone turns the whole model by hand.
-- **Drops keys it doesn't need** and copies the textures next to the JSON file.
+- **Writes small files.** It drops keys it doesn't need and ignores the draw order of hidden faces.
+- **Copies the textures** next to the JSON file.
 
 ## Requirements
 
@@ -33,7 +32,7 @@ The turntable's control bone needs Spine 4.3 and a license that includes sliders
    blender --command extension build
    ```
 
-   It creates `blender_to_spine_exporter-0.0.1.zip`. If `blender` isn't found, use the full path to the Blender program.
+   It creates `blender_to_spine_exporter-1.0.0.zip`. If `blender` isn't found, use the full path to the Blender program.
 2. In Blender, open **Edit > Preferences > Get Extensions**.
 3. Open the menu in the top right corner, choose **Install from Disk** and pick the zip file.
 
@@ -53,7 +52,7 @@ The [User Guide](USER_GUIDE.md) explains every setting.
 ## Which settings should I use?
 
 | You have | Export As | Vertex Motion |
-|---|---|---|
+| --- | --- | --- |
 | A vehicle, prop or building that doesn't bend | Mesh per Face | Rigid |
 | A character or creature with an armature | Mesh per Face | Skinned |
 | Cloth, flags or shape keys | Single Mesh or Mesh per Face | Deform |
@@ -61,22 +60,12 @@ The [User Guide](USER_GUIDE.md) explains every setting.
 | Cards, signs or sprites in 3D | Image per Face | |
 | A point to attach things to | Position Bone, on an empty | |
 
-## Examples
-
-**Baked shading.** Top: light painted into the texture. Bottom: shading that follows the plane as it turns.
-
-![A biplane before and after baked shading](docs/images/baked_shading_comparison.png)
-
-**Turntable.** One bone in Spine turns the model.
-
-![A biplane posed at six angles with one control bone](docs/images/turntable_preview.png)
-
-### Demo files
+## Demo files
 
 All of these are in the `demo` folder.
 
 | File | Shows |
-|---|---|
+| --- | --- |
 | `walker_directions.blend` | Skinned character, 8 directions, baked shading |
 | `biplane_turntable.blend` | Turntable with a control bone (Spine 4.3) |
 | `biplane_shaded.blend` | Baked shading |
@@ -102,12 +91,13 @@ All of these are in the `demo` folder.
 The core logic is written as small pure functions. Reading the scene, changing it and writing files happen at the edges.
 
 | Files | Role |
-|---|---|
+| --- | --- |
 | `__init__.py`, `spine_settings.py` | Panels, operators and settings |
 | `spine_export.py`, `export_context.py` | The export from start to finish |
 | `mesh_topology.py`, `projection.py`, `calculation.py` | Reading meshes, projecting to the camera, math |
 | `spine_bone.py`, `spine_slot.py`, `spine_skin.py`, `spine_attachment.py`, `spine_mesh.py`, `spine_image.py`, `spine_skeleton.py` | The parts of a Spine skeleton |
-| `spine_animation.py`, `spine_event.py` | Keys, sampling, draw order over time and events |
+| `spine_animation.py`, `spine_event.py` | Keys, sampling and events |
+| `draw_order.py`, `spine_compaction.py` | Short draw order keys and small files |
 | `spine_rigid.py`, `spine_skinned.py` | Two-bone motion for objects and characters |
 | `spine_shading.py` | Baked shading |
 | `spine_turning.py`, `spine_turntable.py` | Directions and turntable |
@@ -116,4 +106,4 @@ The core logic is written as small pure functions. Reading the scene, changing i
 
 ## License
 
-GPL-3.0-or-later. This project isn't made or endorsed by Esoteric Software, the makers of Spine.
+[GPL-3.0-or-later](LICENSE). This project isn't made or endorsed by Esoteric Software, the makers of Spine.

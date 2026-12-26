@@ -4,6 +4,7 @@ from mathutils import Vector
 #region Angles
 
 MINIMUM_SETUP_SCALE = 0.001
+PIXEL_PRECISION = 3
 
 def wrap_angle(angle):
     return (angle + 180.0) % 360.0 - 180.0
@@ -21,7 +22,7 @@ def calculate_twist_about_local_z(rotation):
 #region Values
 
 def round_value(value):
-    return round(value, 3)
+    return round(value, PIXEL_PRECISION)
 
 def clamp_away_from_zero(value, minimum):
     signed_minimum = minimum if value >= 0 else -minimum

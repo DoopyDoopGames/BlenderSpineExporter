@@ -12,7 +12,7 @@ ImageFile = namedtuple("ImageFile", [
     "content"
 ])
 
-ImageDescription = namedtuple("ImageDescription", [""
+ImageDescription = namedtuple("ImageDescription", [
     "source_key",
     "stem",
     "folder_name"

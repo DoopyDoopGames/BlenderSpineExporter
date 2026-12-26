@@ -4,7 +4,6 @@ from collections import namedtuple
 from mathutils import Vector
 from . import calculation
 from . import mesh_topology
-from . import projection
 from . import spine_bone
 from . import spine_mesh
 from . import spine_rigid
@@ -13,12 +12,52 @@ from . import utilities
 
 #region Types
 
-PartKey = namedtuple("PartKey", ["owner_name", "bone_name"])
-Influence = namedtuple("Influence", ["part_key", "weight", "local_pixel"])
-SkinPart = namedtuple("SkinPart", ["key", "bone_name", "axis_order", "is_flat", "extents", "length", "sample_points", "solver"])
-SkinRig = namedtuple("SkinRig", ["armature", "parts"])
-Skinning = namedtuple("Skinning", ["rigs", "influences_by_object", "armatures_by_object"])
-RestMesh = namedtuple("RestMesh", ["points", "groups"])
+PartKey = namedtuple("PartKey", [
+    "owner_name",
+    "bone_name"
+])
+
+Influence = namedtuple("Influence", [
+    "part_key",
+    "weight",
+    "local_pixel"
+])
+
+SkinPart = namedtuple("SkinPart", [
+    "key",
+    "bone_name",
+    "axis_order",
+    "is_flat",
+    "extents",
+    "length",
+    "sample_points",
+    "solver"
+])
+
+SkinRig = namedtuple("SkinRig", [
+    "armature",
+    "parts"
+])
+
+Skinning = namedtuple("Skinning", [
+    "rigs",
+    "influences_by_object",
+    "armatures_by_object",
+    "checked_vertices_by_object"
+])
+
+CheckedVertices = namedtuple("CheckedVertices", [
+    "vertex_indices",
+    "part_keys",
+    "rows",
+    "part_indices",
+    "weighted_coordinates"
+])
+
+RestMesh = namedtuple("RestMesh", [
+    "points",
+    "groups"
+])
 
 class SkinningError(Exception):
     """A mesh can't be exported with the bones of its armature"""
@@ -177,6 +216,20 @@ def resolve_part_bone_name(key, names_by_object, used_names, has_many_armatures)
 
 #endregion
 
+#region Checked Vertices
+
+def build_checked_vertices(influences):
+    vertex_indices = pick_evenly(range(len(influences)), CHECKED_VERTEX_LIMIT)
+    checked_influences = [(row, influence) for row, vertex_index in enumerate(vertex_indices) for influence in influences[vertex_index]]
+    part_keys = list(dict.fromkeys(influence.part_key for _, influence in checked_influences))
+    part_index_by_key = { part_key: index for index, part_key in enumerate(part_keys) }
+    rows = numpy.array([row for row, _ in checked_influences], dtype=int)
+    part_indices = numpy.array([part_index_by_key[influence.part_key] for _, influence in checked_influences], dtype=int)
+    weighted_coordinates = numpy.array([(*influence.local_pixel, 1.0) for _, influence in checked_influences]) * numpy.array([[influence.weight] for _, influence in checked_influences])
+    return CheckedVertices(tuple(vertex_indices), part_keys, rows, part_indices, weighted_coordinates)
+
+#endregion
+
 #region Building
 
 def build_skin_rig(armature, geometries, influences_by_object, used_names, has_many_armatures, needs_samples, scaling_factor):
@@ -222,7 +275,8 @@ def build_skinning(objects, setup_snapshots):
     for armature in armatures:
         rig_objects = [geometry for geometry in skinned_objects if armatures_by_object[geometry.name] == armature]
         rigs.append(build_skin_rig(armature, rig_objects, influences_by_object, used_names, len(armatures) > 1, needs_samples, scaling_factor))
-    return Skinning(tuple(rigs), influences_by_object, armatures_by_object)
+    checked_vertices_by_object = { name: build_checked_vertices(influences) for name, influences in influences_by_object.items() if influences }
+    return Skinning(tuple(rigs), influences_by_object, armatures_by_object, checked_vertices_by_object)
 
 #endregion
 
@@ -246,20 +300,21 @@ def project_part(part, affine):
     ordered_rows = [affine[axis] for axis in part.axis_order] + [affine[3]]
     return spine_rigid.convert_affine_to_bones(ordered_rows)
 
-def blend_vertex(vertex_influences, affines):
-    pixel = numpy.zeros(2)
-    for influence in vertex_influences:
-        x, y, z = influence.local_pixel
-        pixel += influence.weight * (numpy.array([x, y, z, 1.0]) @ affines[influence.part_key])
-    return pixel
+def blend_checked_vertices(checked_vertices, affines):
+    affine_table = numpy.array([affines[part_key] for part_key in checked_vertices.part_keys])
+    contributions = numpy.einsum("ij,ijk->ik", checked_vertices.weighted_coordinates, affine_table[checked_vertices.part_indices])
+    pixels = numpy.zeros((len(checked_vertices.vertex_indices), 2))
+    numpy.add.at(pixels, checked_vertices.rows, contributions)
+    return pixels
 
-def measure_skin_deviation(skinning, geometry, points, affines):
+def measure_skin_deviation(skinning, geometry, snapshot, affines):
+    checked_vertices = skinning.checked_vertices_by_object[geometry.name]
     armature = skinning.armatures_by_object[geometry.name]
-    vertices = list(zip(points, skinning.influences_by_object[geometry.name]))
-    visible_vertices = [vertex for vertex in pick_evenly(vertices, CHECKED_VERTEX_LIMIT) if projection.is_point_in_front_of_camera(vertex[0])]
-    true_pixels = spine_mesh.project_vertex_pixels(armature, [point for point, _ in visible_vertices])
-    distances = [numpy.linalg.norm(blend_vertex(vertex_influences, affines) - numpy.array(true_pixel)) for (_, vertex_influences), true_pixel in zip(visible_vertices, true_pixels)]
-    return float(max(distances, default=0.0))
+    points = [snapshot.points[vertex_index] for vertex_index in checked_vertices.vertex_indices]
+    front_flags = numpy.array([snapshot.projection.front_flags[vertex_index] for vertex_index in checked_vertices.vertex_indices], dtype=bool)
+    true_pixels = numpy.array(spine_mesh.project_vertex_pixels(armature, points)).reshape(-1, 2)
+    distances = numpy.linalg.norm(blend_checked_vertices(checked_vertices, affines) - true_pixels, axis=1)
+    return float(distances[front_flags].max(initial=0.0))
 
 #endregion
 

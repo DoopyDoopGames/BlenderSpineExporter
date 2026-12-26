@@ -12,8 +12,8 @@ MODE_PLANE_BONE = 'PLANE_BONE'
 
 ITEM_FROM_NAME = (MODE_FROM_NAME, "From Name Suffix", "Use the legacy name suffix (_mesh, _meshes, _images, _extra, _transforms)", 'SORTALPHA', 0)
 ITEM_NONE = (MODE_NONE, "Don't Export", "Leave this object out of the Spine export", 'CANCEL', 1)
-ITEM_SINGLE_MESH = (MODE_SINGLE_MESH, "Single Mesh", "One Spine mesh attachment, with a bone per vertex", 'MESH_DATA', 2)
-ITEM_MESH_PER_FACE = (MODE_MESH_PER_FACE, "Mesh per Face", "A Spine mesh attachment for every quad face, with a bone per vertex", 'MESH_GRID', 3)
+ITEM_SINGLE_MESH = (MODE_SINGLE_MESH, "Single Mesh", "One Spine mesh in one slot. Vertex Motion decides how it moves", 'MESH_DATA', 2)
+ITEM_MESH_PER_FACE = (MODE_MESH_PER_FACE, "Mesh per Face", "A Spine mesh in its own slot for every face. Vertex Motion decides how they move", 'MESH_GRID', 3)
 ITEM_IMAGE_PER_FACE = (MODE_IMAGE_PER_FACE, "Image per Face", "An attachment for every face, on a bone that follows the face. Quads that show a whole image become regions, other faces become meshes", 'IMAGE_DATA', 4)
 ITEM_POSITION_BONE = (MODE_POSITION_BONE, "Position Bone", "A bone that follows the empty's position; exported children are attached to it", 'EMPTY_AXIS', 5)
 ITEM_PLANE_BONE = (MODE_PLANE_BONE, "Plane Bone", "Bones that follow the empty's position, the plane it lies in as the camera sees it, and its spin within that plane", 'ORIENTATION_GIMBAL', 6)
@@ -237,7 +237,7 @@ def register_properties():
     )
     bpy.types.Scene.spine_use_turntable = bpy.props.BoolProperty(
         name="Turntable",
-        description="Add an animation that turns the model all the way around. In Spine 4.3 a control bone turns the model by hand",
+        description="Add an animation that turns the model all the way around. In Spine 4.3, a control bone turns the model by hand, and the animation turntable_spin plays the full turn",
         default=False,
     )
     bpy.types.Scene.spine_use_directions = bpy.props.BoolProperty(
@@ -315,6 +315,11 @@ def register_properties():
         default=0.01,
         min=0.0,
     )
+    bpy.types.Scene.spine_use_readable_file = bpy.props.BoolProperty(
+        name="Readable File",
+        description="Write the JSON with line breaks and indents. Spine doesn't need them, and they make the file more than twice as large",
+        default=False,
+    )
     bpy.types.Scene.sampling_interval = bpy.props.IntProperty(
         name="Sample Every",
         description="Sample animations every n-th frame. 1 samples every frame and removes redundant keys",
@@ -324,6 +329,7 @@ def register_properties():
 
 def unregister_properties():
     del bpy.types.Scene.sampling_interval
+    del bpy.types.Scene.spine_use_readable_file
     del bpy.types.Scene.spine_depth_tolerance
     del bpy.types.Scene.scaling_factor
     del bpy.types.Scene.skeleton_name

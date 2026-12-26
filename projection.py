@@ -1,4 +1,6 @@
 import bpy_extras
+import numpy
+from collections import namedtuple
 from math import radians
 from mathutils import Matrix, Vector
 from mathutils import geometry as geometry_utilities
@@ -11,11 +13,22 @@ from . import utilities
 importlib.reload(calculation)
 importlib.reload(spine_utilities)
 
+#region Types
+
+MeshProjection = namedtuple("MeshProjection", [
+    "positions",
+    "front_flags"
+])
+
+#endregion
+
 #region Constants
 
 WORLD_ORIGIN = Vector((0.0, 0.0, 0.0))
 
 PROJECTION_DERIVATIVE_STEP = 0.01
+
+MINIMUM_VISIBLE_AREA = 1e-7
 
 #endregion
 
@@ -35,14 +48,17 @@ def project_point_relative_to_reference(point, geometry):
 
 #region Mesh Projections
 
+def project_mesh(points):
+    positions, missing_distances = project_points_to_camera(points)
+    position_tuples = tuple(map(tuple, positions.tolist()))
+    front_flags = tuple((missing_distances <= 0).tolist())
+    return MeshProjection(position_tuples, front_flags)
+
 def project_vertices_to_camera(points, geometry):
     reference_point = resolve_reference_point(geometry)
     reference_2d = project_point_to_camera(reference_point)
-    vertices_2d = []
-    for point in points:
-        point_2d = project_point_to_camera(point)
-        vertices_2d.append({ "position": point_2d - reference_2d })
-    return vertices_2d
+    positions, _ = project_points_to_camera(points)
+    return [{ "position": Vector(position) - reference_2d } for position in positions.tolist()]
 
 def divide_by_length(vector, length):
     return vector / length if length > 0 else vector * 0
@@ -69,9 +85,8 @@ def project_face_to_camera(layout, points, geometry):
 
 #region Facing
 
-def calculate_projected_polygon_area(polygon_points):
-    points_2d = [project_point_to_camera(point) for point in polygon_points]
-    positions = [(point_2d.x, point_2d.y) for point_2d in points_2d]
+def calculate_projected_polygon_area(polygon, mesh_projection):
+    positions = [mesh_projection.positions[vertex_index] for vertex_index in polygon.vertices]
     return calculation.calculate_signed_area(positions)
 
 def is_plane_facing_camera(polygon_points):
@@ -80,12 +95,17 @@ def is_plane_facing_camera(polygon_points):
     direction_to_camera = camera.matrix_world.translation - polygon_points[0]
     return normal.dot(direction_to_camera) > 0
 
-def is_polygon_facing_camera(polygon_points):
-    is_fully_in_front = all(is_point_in_front_of_camera(point) for point in polygon_points)
-    return calculate_projected_polygon_area(polygon_points) > 0 if is_fully_in_front else is_plane_facing_camera(polygon_points)
+def is_polygon_facing_camera(polygon, snapshot):
+    is_fully_in_front = all(snapshot.projection.front_flags[vertex_index] for vertex_index in polygon.vertices)
+    if is_fully_in_front:
+        is_facing = calculate_projected_polygon_area(polygon, snapshot.projection) > MINIMUM_VISIBLE_AREA
+    else:
+        polygon_points = [snapshot.points[vertex_index] for vertex_index in polygon.vertices]
+        is_facing = is_plane_facing_camera(polygon_points)
+    return is_facing
 
-def is_any_point_in_front_of_camera(points):
-    return any(is_point_in_front_of_camera(point) for point in points)
+def is_any_vertex_in_front_of_camera(polygon, snapshot):
+    return any(snapshot.projection.front_flags[vertex_index] for vertex_index in polygon.vertices)
 
 #endregion
 
@@ -156,6 +176,28 @@ def push_in_front_of_camera(point):
     missing_distance = calculate_missing_camera_distance(point)
     view_direction = -camera.matrix_world.col[2].to_3d().normalized()
     return point + view_direction * missing_distance if missing_distance > 0 else point
+
+def calculate_view_bounds(scene, camera):
+    top_right, bottom_right, bottom_left, _ = camera.data.view_frame(scene=scene)
+    return numpy.array((bottom_left.x, bottom_right.y)), numpy.array((bottom_right.x, top_right.y)), -top_right.z
+
+def project_points_to_camera(points):
+    """The same projection as project_point_to_camera, for many points at once."""
+    scene, camera, aspect_ratio = spine_utilities.resolve_scene_data()
+    camera_matrix = numpy.array(camera.matrix_world.normalized().inverted())
+    coordinates = numpy.array(points, dtype=float).reshape(-1, 3)
+    local_coordinates = coordinates @ camera_matrix[:3, :3].T + camera_matrix[:3, 3]
+    minimum, maximum, frame_distance = calculate_view_bounds(scene, camera)
+    is_perspective = utilities.is_perspective_camera(camera)
+    distances = -local_coordinates[:, 2]
+    missing_distances = camera.data.clip_start - distances if is_perspective else numpy.zeros(len(coordinates))
+    visible_distances = numpy.maximum(distances, camera.data.clip_start) if is_perspective else distances
+    frame_scales = visible_distances[:, None] / frame_distance if is_perspective else 1.0
+    lower_corners = minimum * frame_scales
+    frame_sizes = (maximum - minimum) * frame_scales
+    ratios = (local_coordinates[:, :2] - lower_corners) / frame_sizes
+    positions = (ratios - 0.5) * 2 * numpy.array((aspect_ratio, 1.0))
+    return positions, missing_distances
 
 def project_point_to_camera(point):
     scene, camera, aspect_ratio = spine_utilities.resolve_scene_data()

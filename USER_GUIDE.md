@@ -48,7 +48,7 @@ The add-on looks at your scene through the active camera, like a render. For eac
 | 3D viewport, **N**, **Spine** tab | Everything |
 | **Active Object**, inside the Spine tab | Settings of the selected object |
 | **Actions**, inside the Spine tab | Which actions are exported. Shown when there is a rig |
-| **Advanced**, inside the Spine tab | Setup pose, scale and sampling |
+| **Advanced**, inside the Spine tab | Setup pose, scale, sampling and file layout |
 | **Object Properties > Spine Export** | The same object settings again |
 | **File > Export > Spine (.json)** | Export with a file browser |
 
@@ -184,10 +184,11 @@ Adds an animation called `turntable`, in which the model turns once all the way 
 | Spine Version | What you get |
 |---|---|
 | 4.2 | The `turntable` animation |
-| 4.3 | The animation and an orange bone called `turntable_control`, below the model |
+| 4.3 | An orange bone called `turntable_control`, below the model, and the `turntable_spin` animation, which plays the full turn |
 
 In Spine 4.3, rotate `turntable_control` and the model turns with it, degree for degree. You can key this bone in your own animations. It uses a slider, so your Spine license has to include sliders. Spine Essential doesn't.
 
+- **To play the full turn in Spine 4.3,** use `turntable_spin`. The file also has a `turntable` animation, but don't play or delete that one: the control bone needs it, and the model stands still while it plays.
 - **To move the model in Spine,** move the root bone. While the turntable is on, it overrides keys on the model's own bones.
 - **Your Blender animations aren't affected.** The turntable is switched off inside them.
 - **It turns a still pose,** the one from [Setup Pose](#setup-pose). For a moving model seen from several sides, use [Directions](#directions).
@@ -384,6 +385,12 @@ How much closer to the camera a piece has to get before it moves in front of ano
 - Raise it if pieces at nearly the same depth flicker in front of each other.
 - Lower it if thin layers appear in the wrong order.
 
+### Readable File
+
+Writes the JSON with line breaks and indents. Default: off.
+
+Turn it on if you want to read the file or compare two versions of it. Spine doesn't need it, and it makes the file more than twice as large.
+
 ---
 
 ## Textures
@@ -489,6 +496,8 @@ See `demo/flag.blend`.
 
 **A new feature is missing after an update.** Blender still runs the old copy. Install the new package and restart Blender.
 
+**The model stands still when `turntable` plays.** In Spine 4.3, play `turntable_spin` instead.
+
 **The turntable bone is missing.** Check that **Spine Version** is 4.3 and that **Turntable** is on.
 
 **There are too many bones.** Vertex Motion is set per object, and the default makes a bone for every vertex. Switch the objects to Rigid, Skinned or Deform. **Apply to Selected** does many at once.
@@ -501,6 +510,7 @@ See `demo/flag.blend`.
 2. Switch objects from Bones or Deform to Rigid or Skinned.
 3. Use fewer faces. Each face is a slot, and each slot adds draw order keys.
 4. Use fewer directions.
+5. Check that **Readable File** is off.
 
 **Faces appear in the wrong order.** Pieces are sorted by the middle of each face, so very long faces and objects that pass through each other cause mistakes. Cut long faces into shorter ones, or split the objects.
 

@@ -333,21 +333,23 @@ def save_file(spine):
     output_filepath = resolve_output_filepath(bpy.context.scene)
     output_directory = os.path.dirname(output_filepath)
     os.makedirs(output_directory, exist_ok=True)
+    indentation = 2 if bpy.context.scene.spine_use_readable_file else None
+    content = json.dumps(spine, indent=indentation, separators=(",", ":"), ensure_ascii=False)
     with open(output_filepath, 'w', encoding='utf-8') as file:
-        json.dump(spine, file, indent=2, separators=(",", ":"), ensure_ascii=False)
+        file.write(content)
     return output_filepath
 
 #endregion
 
 #region Blender
 
-def get_polygon_depth(polygon, points, camera):
+def get_polygon_depth(polygon, points, world_to_camera):
     center_world = (points[polygon.vertices[0]] + points[polygon.vertices[2]]) / 2
-    camera_space_position = camera.matrix_world.inverted() @ center_world
+    camera_space_position = world_to_camera @ center_world
     return camera_space_position.z
 
-def get_mesh_depth(snapshot, camera):
-    depths = [get_polygon_depth(polygon, snapshot.points, camera) for polygon in snapshot.topology.polygons]
+def get_mesh_depth(snapshot, world_to_camera):
+    depths = [get_polygon_depth(polygon, snapshot.points, world_to_camera) for polygon in snapshot.topology.polygons]
     return min(depths, default=sys.float_info.max)
 
 def is_perspective_camera(camera):

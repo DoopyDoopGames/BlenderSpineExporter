@@ -113,10 +113,9 @@ def calculate_polygon_shade(polygon, snapshot, camera, light_state, shadow_color
     return calculate_face_shade(points, direction_to_camera, light_state, shadow_color)
 
 def calculate_mesh_shade(geometry, snapshot, camera, light_state, shadow_color):
-    visible_polygons = [polygon for polygon in snapshot.topology.polygons if spine_utilities.is_polygon_visible(geometry, polygon, snapshot)]
+    visible_polygons = spine_utilities.find_visible_polygons(geometry, snapshot)
     shades = [calculate_polygon_shade(polygon, snapshot, camera, light_state, shadow_color) for polygon in visible_polygons]
-    visible_points = [resolve_polygon_points(polygon, snapshot) for polygon in visible_polygons]
-    areas = [abs(projection.calculate_projected_polygon_area(points)) for points in visible_points]
+    areas = [abs(projection.calculate_projected_polygon_area(polygon, snapshot.projection)) for polygon in visible_polygons]
     return average_shades(shades, areas)
 
 def calculate_shades(context, snapshots, visibility):
@@ -133,8 +132,8 @@ def calculate_shades(context, snapshots, visibility):
             if visibility[attachment_point]:
                 shades[attachment_point] = calculate_mesh_shade(geometry, snapshot, camera, light_state, shadow_color)
         else:
-            for polygon in snapshot.topology.polygons:
-                attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
+            attachment_points = spine_bone.resolve_spine_bone_names(geometry, len(snapshot.topology.polygons))
+            for polygon, attachment_point in zip(snapshot.topology.polygons, attachment_points):
                 if visibility[attachment_point]:
                     shades[attachment_point] = calculate_polygon_shade(polygon, snapshot, camera, light_state, shadow_color)
     return { attachment_point: convert_shade_to_channels(shade) for attachment_point, shade in shades.items() }

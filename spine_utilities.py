@@ -1,6 +1,8 @@
 import bpy
 import importlib
+from collections import namedtuple
 from . import calculation
+from . import draw_order
 from . import mesh_topology
 from . import projection
 from . import spine_material
@@ -12,7 +14,25 @@ importlib.reload(calculation)
 importlib.reload(spine_bone)
 importlib.reload(utilities)
 
+#region Types
+
+Sample = namedtuple("Sample", [
+    "frame",
+    "keyframe",
+    "time",
+    "pose",
+    "measurement"
+])
+
+#endregion
+
+#region Constants
+
 DEGENERATE_SCALE_RATIO = 1e-3
+MINIMUM_DURATION = 1e-12
+ANY_SLOPE = (float("-inf"), float("inf"))
+
+#endregion
 
 #region Frames
 
@@ -305,23 +325,16 @@ def interpolate_pose(start_pose, end_pose, progress):
 def resolve_pose_tolerances(position_tolerance, rotation_tolerance, other_tolerance):
     return (position_tolerance, position_tolerance, rotation_tolerance, other_tolerance, other_tolerance, other_tolerance, other_tolerance)
 
-def is_pose_within_tolerance(predicted_pose, actual_pose, tolerances):
-    return all(abs(predicted_value - actual_value) <= tolerance for predicted_value, actual_value, tolerance in zip(predicted_pose, actual_pose, tolerances))
-
-def is_sample_on_segment(start_sample, end_sample, sample, tolerances, measure_pose):
-    _, _, start_time, start_pose = start_sample
-    _, _, end_time, end_pose = end_sample
-    _, _, time, pose = sample
-    duration = end_time - start_time
-    has_duration = abs(duration) > 1e-12
-    progress = (time - start_time) / duration if has_duration else 0.0
-    predicted_pose = interpolate_pose(start_pose, end_pose, progress)
+def is_sample_on_segment(start_sample, end_sample, sample, tolerance, measure_pose):
+    duration = end_sample.time - start_sample.time
+    has_duration = abs(duration) > MINIMUM_DURATION
+    progress = (sample.time - start_sample.time) / duration if has_duration else 0.0
+    predicted_pose = interpolate_pose(start_sample.pose, end_sample.pose, progress)
     predicted_measurement = measure_pose(predicted_pose)
-    actual_measurement = measure_pose(pose)
-    return has_duration and is_pose_within_tolerance(predicted_measurement, actual_measurement, tolerances)
+    return has_duration and all(abs(predicted_value - actual_value) <= tolerance for predicted_value, actual_value in zip(predicted_measurement, sample.measurement))
 
-def are_samples_on_segment(start_sample, end_sample, samples, tolerances, measure_pose):
-    return all(is_sample_on_segment(start_sample, end_sample, sample, tolerances, measure_pose) for sample in samples)
+def are_samples_on_segment(start_sample, end_sample, samples, tolerance, measure_pose):
+    return all(is_sample_on_segment(start_sample, end_sample, sample, tolerance, measure_pose) for sample in samples)
 
 def resolve_continuous_angle(angle, previous_angle, can_flip):
     reference_angle = previous_angle if previous_angle is not None else 0.0
@@ -382,54 +395,76 @@ def make_keyframe_continuous(keyframe, previous_angles):
         continuous_keyframe["scale"] = scale_values
     return continuous_keyframe, current_angles
 
-def build_sample(frame, keyframe, pose):
+def build_sample(frame, keyframe, pose, measurement=None):
     time = calculate_frame_time(frame)
-    return (frame, keyframe, time, pose)
+    return Sample(frame, keyframe, time, pose, measurement)
 
 def simplify_push(state, frame, keyframe, emit_fn, eps_pos=0.01, eps_rot=0.1, eps_other=0.01):
     pose = resolve_keyframe_pose(keyframe)
     sample = build_sample(frame, keyframe, pose)
     tolerances = resolve_pose_tolerances(eps_pos, eps_rot, eps_other)
-    simplify_push_sample(state, sample, tolerances, emit_fn)
+    simplify_push_linear(state, sample, tolerances, emit_fn)
 
 def simplify_push_values(state, frame, keyframe, values, tolerance, emit_fn):
     pose = tuple(values)
     sample = build_sample(frame, keyframe, pose)
     tolerances = (tolerance,) * len(pose)
-    simplify_push_sample(state, sample, tolerances, emit_fn)
+    simplify_push_linear(state, sample, tolerances, emit_fn)
+
+def narrow_slopes(slopes, anchor, sample, tolerances):
+    """The slopes from the anchor that still pass every value within its tolerance."""
+    duration = sample.time - anchor.time
+    has_duration = duration > MINIMUM_DURATION
+    narrowed_slopes = []
+    for (lowest, highest), start, value, tolerance in zip(slopes, anchor.pose, sample.pose, tolerances):
+        lowest_here = (value - tolerance - start) / duration if has_duration else float("inf")
+        highest_here = (value + tolerance - start) / duration if has_duration else float("-inf")
+        narrowed_slopes.append((max(lowest, lowest_here), min(highest, highest_here)))
+    return narrowed_slopes
+
+def are_slopes_kept(slopes, anchor, sample):
+    duration = sample.time - anchor.time
+    has_duration = duration > MINIMUM_DURATION
+    return has_duration and all(lowest <= (value - start) / duration <= highest for (lowest, highest), start, value in zip(slopes, anchor.pose, sample.pose))
+
+def simplify_push_linear(state, sample, tolerances, emit_fn):
+    any_slopes = [ANY_SLOPE] * len(sample.pose)
+    if "anchor" not in state:
+        emit_fn(sample.frame, sample.keyframe)
+        state.update(anchor=sample, candidate=None, slopes=any_slopes)
+    elif state["candidate"] is None:
+        state["candidate"] = sample
+    else:
+        slopes = narrow_slopes(state["slopes"], state["anchor"], state["candidate"], tolerances)
+        if are_slopes_kept(slopes, state["anchor"], sample):
+            state.update(candidate=sample, slopes=slopes)
+        else:
+            candidate = state["candidate"]
+            emit_fn(candidate.frame, candidate.keyframe)
+            state.update(anchor=candidate, candidate=sample, slopes=any_slopes)
 
 def simplify_push_measured(state, frame, keyframe, tolerance, measure_pose, emit_fn):
     pose = resolve_keyframe_pose(keyframe)
-    sample = build_sample(frame, keyframe, pose)
-    tolerances = (tolerance,) * len(measure_pose(pose))
-    simplify_push_sample(state, sample, tolerances, emit_fn, measure_pose)
-
-def keep_pose(pose):
-    return pose
-
-def simplify_push_sample(state, sample, tolerances, emit_fn, measure_pose=keep_pose):
-    frame, keyframe, _, _ = sample
-    if not state.get("initialized", False):
-        emit_fn(frame, keyframe)
-        state.update(initialized=True, anchor=sample, candidate=None, dropped=[])
+    sample = build_sample(frame, keyframe, pose, measure_pose(pose))
+    if "anchor" not in state:
+        emit_fn(sample.frame, sample.keyframe)
+        state.update(anchor=sample, candidate=None, dropped=[])
     elif state["candidate"] is None:
         state["candidate"] = sample
     else:
         trial_dropped = state["dropped"] + [state["candidate"]]
-        can_drop_candidate = are_samples_on_segment(state["anchor"], sample, trial_dropped, tolerances, measure_pose)
-        if can_drop_candidate:
+        if are_samples_on_segment(state["anchor"], sample, trial_dropped, tolerance, measure_pose):
             state.update(candidate=sample, dropped=trial_dropped)
         else:
-            candidate_frame, candidate_keyframe, _, _ = state["candidate"]
-            emit_fn(candidate_frame, candidate_keyframe)
-            state.update(anchor=state["candidate"], candidate=sample, dropped=[])
+            candidate = state["candidate"]
+            emit_fn(candidate.frame, candidate.keyframe)
+            state.update(anchor=candidate, candidate=sample, dropped=[])
 
 def simplify_flush(state, emit_fn):
     candidate = state.get("candidate")
     if candidate is not None:
-        candidate_frame, candidate_keyframe, _, _ = candidate
-        emit_fn(candidate_frame, candidate_keyframe)
-        state.update(anchor=candidate, candidate=None, dropped=[])
+        emit_fn(candidate.frame, candidate.keyframe)
+        state["candidate"] = None
 
 #endregion
 
@@ -441,29 +476,24 @@ def find_spine_bone_index(bones, x, y):
             return index
     return -1
 
-def find_spine_bone_by_name(bones, name):
-    for bone in bones:
-        if bone["name"] == name:
-            return bone
-    return None
-
 #endregion
 
 #region Draw Order
 
 def calculate_depths(geometries, snapshots):
     _, camera, _ = resolve_scene_data()
+    world_to_camera = camera.matrix_world.inverted()
     depth_map = []
     for geometry in geometries:
         if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
             snapshot = snapshots[geometry.name]
-            for polygon in snapshot.topology.polygons:
-                attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
-                depth = utilities.get_polygon_depth(polygon, snapshot.points, camera)
+            attachment_points = spine_bone.resolve_spine_bone_names(geometry, len(snapshot.topology.polygons))
+            for polygon, attachment_point in zip(snapshot.topology.polygons, attachment_points):
+                depth = utilities.get_polygon_depth(polygon, snapshot.points, world_to_camera)
                 depth_map.append((attachment_point, depth))
         elif is_exportable_single_mesh(geometry):
             attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
-            depth = utilities.get_mesh_depth(snapshots[geometry.name], camera)
+            depth = utilities.get_mesh_depth(snapshots[geometry.name], world_to_camera)
             depth_map.append((attachment_point, depth))
     return depth_map
 
@@ -494,21 +524,27 @@ def resolve_back_faces(geometry):
     settings = getattr(geometry, "spine_export", None)
     return settings.back_faces if settings is not None else spine_settings.BACK_FACES_AUTO
 
-def hides_back_face(geometry, polygon, is_closed):
-    back_faces = resolve_back_faces(geometry)
-    material = spine_material.resolve_polygon_material(geometry, polygon)
+def hides_back_face(back_faces, material, is_closed):
     is_material_culled = spine_material.is_backface_culled(material)
     hides_automatically = back_faces == spine_settings.BACK_FACES_AUTO and (is_closed or is_material_culled)
     return back_faces == spine_settings.BACK_FACES_HIDE or hides_automatically
 
-def is_polygon_visible(geometry, polygon, snapshot):
-    polygon_points = [snapshot.points[vertex_index] for vertex_index in polygon.vertices]
-    hides = hides_back_face(geometry, polygon, snapshot.topology.is_closed)
-    is_in_front = projection.is_any_point_in_front_of_camera(polygon_points)
-    return is_in_front and (not hides or projection.is_polygon_facing_camera(polygon_points))
+def resolve_hiding_by_material(geometry, topology):
+    back_faces = resolve_back_faces(geometry)
+    polygons_by_material = { polygon.material_index: polygon for polygon in topology.polygons }
+    hiding_by_material = {}
+    for material_index, polygon in polygons_by_material.items():
+        material = spine_material.resolve_polygon_material(geometry, polygon)
+        hiding_by_material[material_index] = hides_back_face(back_faces, material, topology.is_closed)
+    return hiding_by_material
 
-def is_single_mesh_visible(geometry, snapshot):
-    return any(is_polygon_visible(geometry, polygon, snapshot) for polygon in snapshot.topology.polygons)
+def is_polygon_visible(polygon, snapshot, hiding_by_material):
+    is_in_front = projection.is_any_vertex_in_front_of_camera(polygon, snapshot)
+    return is_in_front and (not hiding_by_material[polygon.material_index] or projection.is_polygon_facing_camera(polygon, snapshot))
+
+def find_visible_polygons(geometry, snapshot):
+    hiding_by_material = resolve_hiding_by_material(geometry, snapshot.topology)
+    return [polygon for polygon in snapshot.topology.polygons if is_polygon_visible(polygon, snapshot, hiding_by_material)]
 
 def resolve_displayed_mesh(geometry):
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -535,12 +571,13 @@ def calculate_visibility(geometries, snapshots, hidden_names):
         is_shown = geometry.name not in hidden_names
         if is_exportable_separate_images(geometry) or is_exportable_separate_meshes(geometry):
             snapshot = snapshots[geometry.name]
-            for polygon in snapshot.topology.polygons:
-                attachment_point = spine_bone.resolve_spine_bone_name(geometry, polygon.index)
-                visibility_by_attachment_point[attachment_point] = is_shown and is_polygon_visible(geometry, polygon, snapshot)
+            visible_indices = { polygon.index for polygon in find_visible_polygons(geometry, snapshot) } if is_shown else set()
+            attachment_points = spine_bone.resolve_spine_bone_names(geometry, len(snapshot.topology.polygons))
+            for polygon, attachment_point in zip(snapshot.topology.polygons, attachment_points):
+                visibility_by_attachment_point[attachment_point] = polygon.index in visible_indices
         elif is_exportable_single_mesh(geometry):
             attachment_point = spine_bone.resolve_spine_bone_name(geometry, 0)
-            visibility_by_attachment_point[attachment_point] = is_shown and is_single_mesh_visible(geometry, snapshots[geometry.name])
+            visibility_by_attachment_point[attachment_point] = is_shown and len(find_visible_polygons(geometry, snapshots[geometry.name])) > 0
     return visibility_by_attachment_point
 
 def calculate_placeholder_colors(geometries, snapshots):
@@ -561,26 +598,15 @@ def calculate_placeholder_colors(geometries, snapshots):
 
 #region Draw Order Offsets
 
-def filter_slotted_draw_order(draw_order, slots_by_attachment_point):
-    return [attachment_point for attachment_point in draw_order if attachment_point in slots_by_attachment_point]
+def filter_slotted_draw_order(depth_order, slots_by_attachment_point):
+    return [attachment_point for attachment_point in depth_order if attachment_point in slots_by_attachment_point]
 
-def calculate_spine_offsets(setup_order, current_order, slots_by_attachment_point):
-    offsets = []
-    current_index_by_attachment_point = { attachment_point: index for index, attachment_point in enumerate(current_order) }
-    for setup_index, attachment_point in enumerate(setup_order):
-        offset = current_index_by_attachment_point[attachment_point] - setup_index
-        if offset != 0:
-            offsets.append({
-                "slot": slots_by_attachment_point[attachment_point],
-                "offset": offset
-            })
-    return offsets
-
-def build_draw_order_keyframe(frame, setup_order, current_order, slots_by_attachment_point):
+def build_draw_order_keyframe(frame, setup_order, visible_order, slots_by_attachment_point):
+    arranged_order, moved_names = draw_order.arrange_order(setup_order, visible_order)
+    offsets = draw_order.calculate_offsets(setup_order, arranged_order, moved_names)
     keyframe = { "time": calculate_frame_time(frame) }
-    offsets = calculate_spine_offsets(setup_order, current_order, slots_by_attachment_point)
     if offsets:
-        keyframe["offsets"] = offsets
-    return keyframe
+        keyframe["offsets"] = [{ "slot": slots_by_attachment_point[attachment_point], "offset": offset } for attachment_point, offset in offsets]
+    return keyframe, arranged_order
 
 #endregion

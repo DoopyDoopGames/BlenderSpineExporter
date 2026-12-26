@@ -7,6 +7,7 @@ from . import mesh_topology
 from . import spine_animation
 from . import spine_attachment
 from . import spine_bone
+from . import spine_compaction
 from . import spine_event
 from . import spine_material
 from . import spine_rigid
@@ -199,7 +200,7 @@ def export_everything(context):
         "skeleton": skeleton_with_images,
         "bones": spine_turntable.add_control_bone(context, bones),
         "slots": slots,
-        "skins": skins,
+        "skins": spine_compaction.compact_skins(skins),
         "animations": animations
     }
     spine_with_events = spine_event.add_event_definitions(spine)
